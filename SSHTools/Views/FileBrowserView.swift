@@ -26,6 +26,18 @@ struct FileBrowserView: View {
 
                 Button("刷新") { controller.refreshDirectory() }
                 Button("上传…") { pickUpload() }
+                Toggle("跟随终端", isOn: Binding(
+                    get: { controller.followTerminalDirectory },
+                    set: { controller.setFollowTerminalDirectory($0) }
+                ))
+                .toggleStyle(.button)
+                .help("打开后，目录面板跟着控制台当前目录走")
+                Button {
+                    controller.collapseFileBrowser()
+                } label: {
+                    Image(systemName: "sidebar.right")
+                }
+                .help("收起目录")
             }
             .padding(8)
 

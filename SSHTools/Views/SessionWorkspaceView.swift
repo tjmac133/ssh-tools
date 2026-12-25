@@ -12,10 +12,16 @@ struct SessionWorkspaceView: View {
                 TerminalHostView(controller: controller)
                     .frame(minWidth: 360)
 
-                if controller.showFileBrowser {
+                if controller.showFileBrowser || controller.showHostMonitor {
                     VSplitView {
-                        FileBrowserView(controller: controller)
-                            .frame(minWidth: 280, minHeight: 180)
+                        if controller.showHostMonitor {
+                            HostMonitorView(controller: controller)
+                                .frame(minWidth: 280, minHeight: 180)
+                        }
+                        if controller.showFileBrowser {
+                            FileBrowserView(controller: controller)
+                                .frame(minWidth: 280, minHeight: 180)
+                        }
                         if controller.editorPath != nil {
                             RemoteEditorView(controller: controller)
                                 .frame(minHeight: 180)
@@ -47,8 +53,15 @@ struct SessionWorkspaceView: View {
             Text(statusText)
                 .font(.callout)
             Spacer()
+            Toggle("主机", isOn: Binding(
+                get: { controller.showHostMonitor },
+                set: { controller.setShowHostMonitor($0) }
+            ))
+                .toggleStyle(.button)
+                .help(controller.showHostMonitor ? "收起主机状态" : "查看 CPU、内存、网络")
             Toggle("文件", isOn: $controller.showFileBrowser)
                 .toggleStyle(.button)
+                .help(controller.showFileBrowser ? "收起目录" : "展开目录")
             if case .disconnected = controller.state {
                 Button("重新连接") { controller.reconnect() }
             }
@@ -99,7 +112,7 @@ struct SessionWorkspaceView: View {
     }
 }
 
-private struct HostKeyPromptView: View {
+struct HostKeyPromptView: View {
     let prompt: HostKeyPrompt
     let onDecision: (Bool) -> Void
 

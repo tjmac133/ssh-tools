@@ -49,7 +49,7 @@ final class AppModel: ObservableObject {
         }
         stored = library.upsert(stored)
 
-        if stored.authMethod == .password {
+        if stored.authMethod.usesPassword {
             if stored.rememberPassword, let password, !password.isEmpty {
                 try? KeychainStore.save(password, sessionID: stored.id, kind: .password)
             } else if !stored.rememberPassword {
@@ -59,7 +59,7 @@ final class AppModel: ObservableObject {
             KeychainStore.delete(sessionID: stored.id, kind: .password)
         }
 
-        if stored.authMethod == .privateKey {
+        if stored.authMethod.usesPrivateKey {
             if stored.rememberPassphrase, let passphrase, !passphrase.isEmpty {
                 try? KeychainStore.save(passphrase, sessionID: stored.id, kind: .passphrase)
             } else if !stored.rememberPassphrase {

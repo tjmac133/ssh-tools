@@ -30,6 +30,12 @@ final class SSHSessionController: ObservableObject, Identifiable {
     @Published var editorText: String = ""
     @Published var editorDirty = false
     @Published var showFileBrowser = true
+    @Published var followTerminalDirectory = true
+    @Published var lastTerminalDirectory: String?
+    @Published var showHostMonitor = false
+    @Published var hostMonitor: HostMonitorSnapshot?
+    @Published var hostMonitorError: String?
+    @Published var isCollectingHostMonitor = false
 
     private var client: SSHClient?
     private var sftp: SFTPService?
@@ -44,6 +50,9 @@ final class SSHSessionController: ObservableObject, Identifiable {
     private var userClosed = false
     private var lastCols = 80
     private var lastRows = 24
+    private var homeDirectory = "."
+    private var applyingTerminalDirectory = false
+    private var hostMonitorTask: Task<Void, Never>?
 
     weak var terminalSink: TerminalSink?
 
@@ -71,6 +80,8 @@ final class SSHSessionController: ObservableObject, Identifiable {
         userClosed = true
         ptyTask?.cancel()
         ptyTask = nil
+        hostMonitorTask?.cancel()
+        hostMonitorTask = nil
         stdinWriter = nil
         let sftp = self.sftp
         let client = self.client
@@ -135,6 +146,7 @@ final class SSHSessionController: ObservableObject, Identifiable {
     }
 
     func openDirectory(_ path: String) {
+        pauseDirectoryFollowForManualBrowse()
         Task { await loadDirectory(path) }
     }
 
@@ -147,6 +159,90 @@ final class SSHSessionController: ObservableObject, Identifiable {
             openDirectory(item.path)
         } else {
             Task { await openTextFile(item.path) }
+        }
+    }
+
+    func collapseFileBrowser() {
+        showFileBrowser = false
+    }
+
+    func setFollowTerminalDirectory(_ enabled: Bool) {
+        followTerminalDirectory = enabled
+        if enabled {
+            applyTerminalDirectoryIfNeeded(lastTerminalDirectory)
+        }
+    }
+
+    /// 终端通过 OSC 7 上报当前目录。
+    func handleTerminalDirectoryUpdate(_ raw: String?) {
+        guard let raw, let path = RemotePath.directoryReportedByTerminal(raw) else { return }
+        rememberTerminalDirectory(path)
+    }
+
+    /// 部分远端只把目录写进窗口标题，作为 OSC 7 的补充。
+    func handleTerminalTitle(_ title: String) {
+        guard let hint = RemotePath.directoryHint(fromTerminalTitle: title) else { return }
+        let expanded = RemotePath.expandHome(hint, home: homeDirectory)
+        rememberTerminalDirectory(expanded)
+    }
+
+    private func rememberTerminalDirectory(_ path: String) {
+        let resolved = RemotePath.normalize(path)
+        lastTerminalDirectory = resolved
+        applyTerminalDirectoryIfNeeded(resolved)
+    }
+
+    private func applyTerminalDirectoryIfNeeded(_ path: String?) {
+        guard followTerminalDirectory, isConnected, let path, !path.isEmpty else { return }
+        if path == currentDirectory { return }
+        applyingTerminalDirectory = true
+        Task {
+            await loadDirectory(path)
+            applyingTerminalDirectory = false
+        }
+    }
+
+    private func pauseDirectoryFollowForManualBrowse() {
+        guard !applyingTerminalDirectory else { return }
+        followTerminalDirectory = false
+    }
+
+    func setShowHostMonitor(_ visible: Bool) {
+        showHostMonitor = visible
+        if visible {
+            startHostMonitorLoop()
+        } else {
+            hostMonitorTask?.cancel()
+            hostMonitorTask = nil
+        }
+    }
+
+    func refreshHostMonitor() {
+        Task { await collectHostMonitor() }
+    }
+
+    private func startHostMonitorLoop() {
+        hostMonitorTask?.cancel()
+        hostMonitorTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.collectHostMonitor()
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    private func collectHostMonitor() async {
+        guard let client, isConnected else {
+            hostMonitorError = SSHToolsError.notConnected.localizedDescription
+            return
+        }
+        isCollectingHostMonitor = true
+        defer { isCollectingHostMonitor = false }
+        do {
+            hostMonitor = try await HostMonitorService.collect(client: client)
+            hostMonitorError = nil
+        } catch {
+            hostMonitorError = "无法读取主机状态：\(Self.describe(error))"
         }
     }
 
@@ -301,11 +397,16 @@ final class SSHSessionController: ObservableObject, Identifiable {
         let service = SFTPService(client: sftpClient)
         self.sftp = service
         currentDirectory = (try? await service.realPath(".")) ?? "."
+        homeDirectory = currentDirectory
+        lastTerminalDirectory = currentDirectory
         await loadDirectory(currentDirectory)
 
         state = .connected
         bannerMessage = nil
         startPTY(client: client)
+        if showHostMonitor {
+            startHostMonitorLoop()
+        }
     }
 
     private func startPTY(client: SSHClient) {
@@ -441,7 +542,7 @@ final class SSHSessionController: ObservableObject, Identifiable {
         if session.port <= 0 || session.port > 65535 {
             throw SSHToolsError.invalidSession("端口无效。")
         }
-        if session.authMethod == .privateKey {
+        if session.authMethod.usesPrivateKey {
             let path = session.privateKeyPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if path.isEmpty {
                 throw SSHToolsError.missingPrivateKey
@@ -450,7 +551,7 @@ final class SSHSessionController: ObservableObject, Identifiable {
     }
 
     private func resolvePasswordIfNeeded() async throws -> String? {
-        guard session.authMethod == .password else { return nil }
+        guard session.authMethod.usesPassword else { return nil }
         if let pendingPassword, !pendingPassword.isEmpty {
             return pendingPassword
         }
@@ -467,7 +568,7 @@ final class SSHSessionController: ObservableObject, Identifiable {
     }
 
     private func resolvePassphraseIfNeeded() async throws -> String? {
-        guard session.authMethod == .privateKey, let path = session.privateKeyPath else { return nil }
+        guard session.authMethod.usesPrivateKey, let path = session.privateKeyPath else { return nil }
         if !PrivateKeyLoader.isEncrypted(path: path) {
             return nil
         }
@@ -487,21 +588,25 @@ final class SSHSessionController: ObservableObject, Identifiable {
     }
 
     private func persistSecrets(password: String?, passphrase: String?) {
-        if session.authMethod == .password {
+        if session.authMethod.usesPassword {
             if rememberPasswordChoice || session.rememberPassword, let password {
                 try? KeychainStore.save(password, sessionID: session.id, kind: .password)
                 session.rememberPassword = true
             } else if !session.rememberPassword {
                 KeychainStore.delete(sessionID: session.id, kind: .password)
             }
+        } else {
+            KeychainStore.delete(sessionID: session.id, kind: .password)
         }
-        if session.authMethod == .privateKey {
+        if session.authMethod.usesPrivateKey {
             if rememberPassphraseChoice || session.rememberPassphrase, let passphrase {
                 try? KeychainStore.save(passphrase, sessionID: session.id, kind: .passphrase)
                 session.rememberPassphrase = true
             } else if !session.rememberPassphrase {
                 KeychainStore.delete(sessionID: session.id, kind: .passphrase)
             }
+        } else {
+            KeychainStore.delete(sessionID: session.id, kind: .passphrase)
         }
     }
 
@@ -563,19 +668,11 @@ final class SSHSessionController: ObservableObject, Identifiable {
         password: String?,
         passphrase: String?
     ) throws -> SSHAuthenticationMethod {
-        switch session.authMethod {
-        case .password:
-            return .passwordBased(username: session.username, password: password ?? "")
-        case .privateKey:
-            guard let path = session.privateKeyPath else {
-                throw SSHToolsError.missingPrivateKey
-            }
-            return try PrivateKeyLoader.authenticationMethod(
-                username: session.username,
-                path: path,
-                passphrase: passphrase
-            )
-        }
+        try SSHAuthenticationFactory.make(
+            session: session,
+            password: password,
+            passphrase: passphrase
+        )
     }
 
     private static func describe(_ error: Error) -> String {

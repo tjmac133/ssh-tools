@@ -8,6 +8,7 @@ struct SessionEditorView: View {
     @State private var draft: SSHSession
     @State private var password = ""
     @State private var passphrase = ""
+    @StateObject private var probe = SSHConnectionProbe()
     let isCreating: Bool
     let onCancel: () -> Void
     let onSave: (SSHSession, String?, String?) -> Void
@@ -41,10 +42,7 @@ struct SessionEditorView: View {
                     }
                 }
 
-                if draft.authMethod == .password {
-                    SecureField("密码（可选，连接时也可再输入）", text: $password)
-                    Toggle("把密码存入 Keychain", isOn: $draft.rememberPassword)
-                } else {
+                if draft.authMethod.usesPrivateKey {
                     HStack {
                         TextField("私钥路径", text: Binding(
                             get: { draft.privateKeyPath ?? "" },
@@ -52,15 +50,43 @@ struct SessionEditorView: View {
                         ))
                         Button("选择…") { pickPrivateKey() }
                     }
-                    SecureField("私钥口令（如有）", text: $passphrase)
-                    Toggle("把私钥口令存入 Keychain", isOn: $draft.rememberPassphrase)
-                    Text("私钥文件不会被复制，也不会写进会话库。")
+                    SecureField("通行短语（可选）", text: $passphrase)
+                    Toggle("把通行短语存入 Keychain", isOn: $draft.rememberPassphrase)
+                    Text("私钥没有加密时可以不填通行短语。私钥文件不会被复制，也不会写进会话库。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+
+                if draft.authMethod.usesPassword {
+                    SecureField("密码（可选，连接时也可再输入）", text: $password)
+                    Toggle("把密码存入 Keychain", isOn: $draft.rememberPassword)
+                }
+            }
+
+            if let result = probe.resultMessage {
+                Text(result)
+                    .font(.callout)
+                    .foregroundStyle(probe.succeeded ? Color.green : Color.red)
+                    .textSelection(.enabled)
             }
 
             HStack {
+                Button("测试") {
+                    Task {
+                        await probe.test(
+                            session: draft,
+                            password: password.isEmpty ? nil : password,
+                            passphrase: passphrase.isEmpty ? nil : passphrase
+                        )
+                    }
+                }
+                .disabled(probe.isTesting
+                          || draft.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                          || draft.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if probe.isTesting {
+                    ProgressView()
+                        .controlSize(.small)
+                }
                 Spacer()
                 Button("取消", action: onCancel)
                 Button("保存并连接") {
@@ -72,7 +98,13 @@ struct SessionEditorView: View {
             }
         }
         .padding(24)
-        .frame(width: 480)
+        .frame(width: 520)
+        .sheet(item: $probe.hostKeyPrompt) { prompt in
+            HostKeyPromptView(prompt: prompt) { accepted in
+                probe.resolveHostKey(accepted: accepted)
+            }
+            .interactiveDismissDisabled()
+        }
     }
 
     private func pickPrivateKey() {

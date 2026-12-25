@@ -63,10 +63,17 @@ struct TerminalHostView: NSViewRepresentable {
             let controller = self.controller
             Task { @MainActor in
                 controller.tabTitle = title
+                controller.handleTerminalTitle(title)
             }
         }
 
-        func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+        func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {
+            let controller = self.controller
+            let reported = directory
+            Task { @MainActor in
+                controller.handleTerminalDirectoryUpdate(reported)
+            }
+        }
 
         func scrolled(source: TerminalView, position: Double) {}
 

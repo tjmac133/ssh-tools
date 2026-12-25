@@ -4,6 +4,7 @@ import Foundation
 enum AuthMethod: String, Codable, CaseIterable, Identifiable {
     case password
     case privateKey
+    case privateKeyAndPassword
 
     var id: String { rawValue }
 
@@ -13,7 +14,17 @@ enum AuthMethod: String, Codable, CaseIterable, Identifiable {
             return "密码"
         case .privateKey:
             return "私钥"
+        case .privateKeyAndPassword:
+            return "私钥 + 密码"
         }
+    }
+
+    var usesPassword: Bool {
+        self == .password || self == .privateKeyAndPassword
+    }
+
+    var usesPrivateKey: Bool {
+        self == .privateKey || self == .privateKeyAndPassword
     }
 }
 
