@@ -237,6 +237,7 @@ pbxproj = f"""// !$*UTF8*$!
 				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_VERSION = 5.0;
 			}};
 			name = Debug;
@@ -251,6 +252,7 @@ pbxproj = f"""// !$*UTF8*$!
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
 				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_VERSION = 5.0;
 			}};
 			name = Release;
@@ -277,6 +279,7 @@ pbxproj = f"""// !$*UTF8*$!
 				PRODUCT_BUNDLE_IDENTIFIER = com.shtools.ssh-tools;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_VERSION = 5.0;
 			}};
 			name = Debug;
@@ -303,6 +306,7 @@ pbxproj = f"""// !$*UTF8*$!
 				PRODUCT_BUNDLE_IDENTIFIER = com.shtools.ssh-tools;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_VERSION = 5.0;
 			}};
 			name = Release;
@@ -344,7 +348,7 @@ pbxproj = f"""// !$*UTF8*$!
 			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm.git";
 			requirement = {{
 				kind = exactVersion;
-				version = 1.21.0;
+				version = 1.18.0;
 			}};
 		}};
 		{nio_pkg} /* XCRemoteSwiftPackageReference "swift-nio" */ = {{

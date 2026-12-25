@@ -114,7 +114,7 @@ struct FileBrowserView: View {
                 url = item as? URL
             }
             guard let url else { return }
-            DispatchQueue.main.async {
+            Task { @MainActor in
                 controller.upload(localURL: url)
             }
         }

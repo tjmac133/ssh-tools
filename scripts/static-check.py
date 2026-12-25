@@ -38,6 +38,16 @@ if "objectVersion" not in pbx:
     fail("project.pbxproj 不是有效的 Xcode 工程")
 if "Citadel" not in pbx or "SwiftTerm" not in pbx:
     fail("工程未声明 Citadel / SwiftTerm 依赖")
+if "version = 1.18.0;" not in pbx:
+    fail("SwiftTerm 应锁定 1.18.0，避免干净机器上的插件校验失败")
+if "SWIFT_STRICT_CONCURRENCY = complete;" not in pbx:
+    fail("工程应开启完整严格并发检查")
+
+terminal = (ROOT / "SSHTools" / "Views" / "TerminalHostView.swift").read_text(encoding="utf-8")
+if "controller.sendTerminalInput(data)" in terminal:
+    fail("TerminalHostView 仍在非隔离回调里直接调用 MainActor 方法")
+if "Task { @MainActor in" not in terminal:
+    fail("TerminalHostView 应通过 MainActor 任务回写会话状态")
 for path in swift_files:
     if path.name not in pbx:
         fail(f"工程未收录源文件：{path.name}")

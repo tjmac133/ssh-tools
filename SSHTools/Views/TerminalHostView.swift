@@ -26,7 +26,9 @@ struct TerminalHostView: NSViewRepresentable {
         controller.terminalSink = context.coordinator
     }
 
-    final class Coordinator: NSObject, TerminalViewDelegate, TerminalSink {
+    /// SwiftTerm 的 `TerminalViewDelegate` 不是 MainActor 隔离的。
+    /// 协调器保持非隔离，所有会话状态改动都显式跳回 MainActor。
+    final class Coordinator: NSObject, TerminalViewDelegate, TerminalSink, @unchecked Sendable {
         var controller: SSHSessionController
         weak var terminal: TerminalView?
 
@@ -35,19 +37,31 @@ struct TerminalHostView: NSViewRepresentable {
         }
 
         func feed(_ bytes: [UInt8]) {
-            terminal?.feed(byteArray: bytes[...])
+            Task { @MainActor [weak self] in
+                self?.terminal?.feed(byteArray: bytes[...])
+            }
         }
 
         func send(source: TerminalView, data: ArraySlice<UInt8>) {
-            controller.sendTerminalInput(data)
+            // ArraySlice 不能跨隔离域传递，先拷成独立数组。
+            let bytes = Array(data)
+            let controller = self.controller
+            Task { @MainActor in
+                controller.sendTerminalInput(bytes[...])
+            }
         }
 
         func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
-            controller.resizeTerminal(cols: newCols, rows: newRows)
+            let controller = self.controller
+            Task { @MainActor in
+                controller.resizeTerminal(cols: newCols, rows: newRows)
+            }
         }
 
         func setTerminalTitle(source: TerminalView, title: String) {
-            if !title.isEmpty {
+            guard !title.isEmpty else { return }
+            let controller = self.controller
+            Task { @MainActor in
                 controller.tabTitle = title
             }
         }
@@ -57,18 +71,23 @@ struct TerminalHostView: NSViewRepresentable {
         func scrolled(source: TerminalView, position: Double) {}
 
         func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-            if let url = URL(string: link) {
+            guard let url = URL(string: link) else { return }
+            Task { @MainActor in
                 NSWorkspace.shared.open(url)
             }
         }
 
         func bell(source: TerminalView) {
-            NSSound.beep()
+            Task { @MainActor in
+                NSSound.beep()
+            }
         }
 
         func clipboardCopy(source: TerminalView, content: Data) {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setData(content, forType: .string)
+            Task { @MainActor in
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setData(content, forType: .string)
+            }
         }
 
         func clipboardRead(source: TerminalView) -> Data? {

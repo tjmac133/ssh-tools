@@ -13,7 +13,7 @@ jump host、隧道、RDP、VNC、X11、宏、插件、多执行、内置服务�
 ## 环境
 
 - macOS 15 或更高
-- Xcode 16 或更高
+- Xcode 16 或更高（已在 Xcode 27.3 的严格并发要求下修正隔离）
 - 本仓库是 Swift + SwiftUI 工程，需要在 Mac 上编译和运行
 
 这台开发用的云电脑是 Linux，编不了、也跑不了这个应用。
@@ -23,7 +23,7 @@ jump host、隧道、RDP、VNC、X11、宏、插件、多执行、内置服务�
 1. 打开 `SSHTools.xcodeproj`
 2. 等待 Swift Package Manager 解析依赖：
    - [Citadel](https://github.com/orlandos-nl/Citadel) 0.12.1：SSH 与 SFTP
-   - [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) 1.21.0：交互终端
+   - [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) 1.18.0：交互终端。锁定这一版是因为它还不带 `SwiftTermBuildInfoPlugin`，干净机器上的默认 `xcodebuild` 不必跳过插件校验。
 3. 选择 scheme `SSHTools`，运行
 
 命令行：

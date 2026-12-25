@@ -21,7 +21,9 @@ final class AppModel: ObservableObject {
         // 会话库是独立的 ObservableObject，变化时要带动主窗口刷新。
         library.objectWillChange
             .sink { [weak self] _ in
-                self?.objectWillChange.send()
+                Task { @MainActor in
+                    self?.objectWillChange.send()
+                }
             }
             .store(in: &cancellables)
     }
