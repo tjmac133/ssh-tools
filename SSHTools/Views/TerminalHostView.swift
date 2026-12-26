@@ -5,6 +5,8 @@ import SwiftUI
 /// 把 SwiftTerm 的 AppKit 终端嵌进 SwiftUI，并把输入输出接到当前 SSH 会话。
 struct TerminalHostView: NSViewRepresentable {
     @ObservedObject var controller: SSHSessionController
+    var theme: TerminalTheme
+    var fontSize: Double
 
     func makeCoordinator() -> Coordinator {
         Coordinator(controller: controller)
@@ -15,6 +17,7 @@ struct TerminalHostView: NSViewRepresentable {
         terminal.terminalDelegate = context.coordinator
         context.coordinator.terminal = terminal
         controller.terminalSink = context.coordinator
+        applyAppearance(to: terminal, coordinator: context.coordinator)
         DispatchQueue.main.async {
             terminal.window?.makeFirstResponder(terminal)
         }
@@ -22,15 +25,37 @@ struct TerminalHostView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: TerminalView, context: Context) {
-        context.coordinator.controller = controller
+        if context.coordinator.controller !== controller {
+            context.coordinator.controller?.terminalSink = nil
+            context.coordinator.controller = controller
+        }
         controller.terminalSink = context.coordinator
+        applyAppearance(to: nsView, coordinator: context.coordinator)
+    }
+
+    private func applyAppearance(to terminal: TerminalView, coordinator: Coordinator) {
+        if coordinator.appliedThemeID != theme.id {
+            terminal.nativeBackgroundColor = theme.backgroundColor
+            terminal.nativeForegroundColor = theme.foregroundColor
+            terminal.caretColor = theme.cursorColor
+            terminal.selectedTextBackgroundColor = theme.selectionColor
+            let ansiColors = theme.ansiRGB16.map { SwiftTerm.Color(red: $0.r, green: $0.g, blue: $0.b) }
+            terminal.installColors(ansiColors)
+            coordinator.appliedThemeID = theme.id
+        }
+        if coordinator.appliedFontSize != fontSize {
+            terminal.font = NSFont.monospacedSystemFont(ofSize: CGFloat(fontSize), weight: .regular)
+            coordinator.appliedFontSize = fontSize
+        }
     }
 
     /// SwiftTerm 的 `TerminalViewDelegate` 不是 MainActor 隔离的。
     /// 协调器保持非隔离，所有会话状态改动都显式跳回 MainActor。
     final class Coordinator: NSObject, TerminalViewDelegate, TerminalSink, @unchecked Sendable {
-        var controller: SSHSessionController
+        weak var controller: SSHSessionController?
         weak var terminal: TerminalView?
+        var appliedThemeID: TerminalThemeID?
+        var appliedFontSize: Double?
 
         init(controller: SSHSessionController) {
             self.controller = controller
@@ -47,14 +72,14 @@ struct TerminalHostView: NSViewRepresentable {
             let bytes = Array(data)
             let controller = self.controller
             Task { @MainActor in
-                controller.sendTerminalInput(bytes[...])
+                controller?.sendTerminalInput(bytes[...])
             }
         }
 
         func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
             let controller = self.controller
             Task { @MainActor in
-                controller.resizeTerminal(cols: newCols, rows: newRows)
+                controller?.resizeTerminal(cols: newCols, rows: newRows)
             }
         }
 
@@ -62,8 +87,8 @@ struct TerminalHostView: NSViewRepresentable {
             guard !title.isEmpty else { return }
             let controller = self.controller
             Task { @MainActor in
-                controller.tabTitle = title
-                controller.handleTerminalTitle(title)
+                controller?.tabTitle = title
+                controller?.handleTerminalTitle(title)
             }
         }
 
@@ -71,14 +96,18 @@ struct TerminalHostView: NSViewRepresentable {
             let controller = self.controller
             let reported = directory
             Task { @MainActor in
-                controller.handleTerminalDirectoryUpdate(reported)
+                controller?.handleTerminalDirectoryUpdate(reported)
             }
         }
 
         func scrolled(source: TerminalView, position: Double) {}
 
         func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-            guard let url = URL(string: link) else { return }
+            guard let url = URL(string: link),
+                  let scheme = url.scheme?.lowercased(),
+                  ["http", "https", "mailto"].contains(scheme) else {
+                return
+            }
             Task { @MainActor in
                 NSWorkspace.shared.open(url)
             }

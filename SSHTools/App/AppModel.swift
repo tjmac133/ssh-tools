@@ -6,12 +6,15 @@ import SwiftUI
 @MainActor
 final class AppModel: ObservableObject {
     @Published var library = SessionLibrary()
+    @Published var cloudSync = CloudSyncService()
+    @Published var terminalPreferences = TerminalPreferences.shared
     @Published var tabs: [SSHSessionController] = []
     @Published var selectedTabID: UUID?
     @Published var editorSession: SSHSession?
     @Published var isCreatingSession = false
     @Published var groupNameDraft = ""
     @Published var showGroupSheet = false
+    @Published var showCloudSyncSheet = false
     @Published var renamingGroup: SessionGroup?
     @Published var alertMessage: String?
 
@@ -21,9 +24,13 @@ final class AppModel: ObservableObject {
         // 会话库是独立的 ObservableObject，变化时要带动主窗口刷新。
         library.objectWillChange
             .sink { [weak self] _ in
-                Task { @MainActor in
-                    self?.objectWillChange.send()
-                }
+                self?.objectWillChange.send()
+            }
+            .store(in: &cancellables)
+
+        terminalPreferences.objectWillChange
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
             }
             .store(in: &cancellables)
     }
@@ -51,7 +58,11 @@ final class AppModel: ObservableObject {
 
         if stored.authMethod.usesPassword {
             if stored.rememberPassword, let password, !password.isEmpty {
-                try? KeychainStore.save(password, sessionID: stored.id, kind: .password)
+                do {
+                    try KeychainStore.save(password, sessionID: stored.id, kind: .password)
+                } catch {
+                    alertMessage = error.localizedDescription
+                }
             } else if !stored.rememberPassword {
                 KeychainStore.delete(sessionID: stored.id, kind: .password)
             }
@@ -61,7 +72,11 @@ final class AppModel: ObservableObject {
 
         if stored.authMethod.usesPrivateKey {
             if stored.rememberPassphrase, let passphrase, !passphrase.isEmpty {
-                try? KeychainStore.save(passphrase, sessionID: stored.id, kind: .passphrase)
+                do {
+                    try KeychainStore.save(passphrase, sessionID: stored.id, kind: .passphrase)
+                } catch {
+                    alertMessage = error.localizedDescription
+                }
             } else if !stored.rememberPassphrase {
                 KeychainStore.delete(sessionID: stored.id, kind: .passphrase)
             }
@@ -74,11 +89,27 @@ final class AppModel: ObservableObject {
     }
 
     func open(_ session: SSHSession, password: String? = nil, passphrase: String? = nil) {
-        if let existing = tabs.first(where: { $0.session.id == session.id && $0.isConnected }) {
+        if let existing = tabs.first(where: { !$0.isLocal && $0.session.id == session.id && ($0.isConnected || $0.state == .connecting) }) {
             selectedTabID = existing.id
             return
         }
-        let controller = SSHSessionController(session: session, password: password, passphrase: passphrase)
+        let controller = SSHSessionController(
+            session: session,
+            password: password,
+            passphrase: passphrase,
+            onSessionUpdated: { [weak self] updated in
+                self?.library.upsert(updated)
+            }
+        )
+        tabs.append(controller)
+        selectedTabID = controller.id
+        controller.connect()
+    }
+
+    func openLocalTerminal(workingDirectory: String = NSHomeDirectory()) {
+        let localCount = tabs.filter(\.isLocal).count
+        let title = localCount == 0 ? "本地终端" : "本地终端 \(localCount + 1)"
+        let controller = SSHSessionController(localName: title, workingDirectory: workingDirectory)
         tabs.append(controller)
         selectedTabID = controller.id
         controller.connect()

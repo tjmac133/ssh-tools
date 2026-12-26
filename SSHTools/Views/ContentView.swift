@@ -12,10 +12,19 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 tabBar
                 Divider()
-                if let tab = model.selectedTab {
-                    SessionWorkspaceView(controller: tab)
-                } else {
+                if model.tabs.isEmpty {
                     emptyState
+                } else {
+                    ZStack {
+                        ForEach(model.tabs) { tab in
+                            let isSelected = tab.id == model.selectedTabID
+                            SessionWorkspaceView(controller: tab)
+                                .id(tab.id)
+                                .opacity(isSelected ? 1 : 0)
+                                .allowsHitTesting(isSelected)
+                                .zIndex(isSelected ? 1 : 0)
+                        }
+                    }
                 }
             }
         }
@@ -32,6 +41,12 @@ struct ContentView: View {
         .sheet(isPresented: $model.showGroupSheet) {
             groupSheet
         }
+        .sheet(isPresented: $model.showCloudSyncSheet) {
+            CloudSyncView(sync: model.cloudSync) {
+                model.showCloudSyncSheet = false
+            }
+            .environmentObject(model)
+        }
         .alert("出错了", isPresented: Binding(
             get: { model.library.lastError != nil || model.alertMessage != nil },
             set: { if !$0 { model.library.lastError = nil; model.alertMessage = nil } }
@@ -47,8 +62,15 @@ struct ContentView: View {
             HStack(spacing: 4) {
                 ForEach(model.tabs) { tab in
                     HStack(spacing: 6) {
-                        Button(tab.tabTitle) {
+                        Button {
                             model.selectedTabID = tab.id
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: tab.isLocal ? "apple.terminal" : "network")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Text(tab.tabTitle)
+                            }
                         }
                         .buttonStyle(.plain)
                         Button {
@@ -65,11 +87,17 @@ struct ContentView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                 }
                 Button {
+                    model.openLocalTerminal()
+                } label: {
+                    Image(systemName: "apple.terminal")
+                }
+                .help("新建本地终端（⌘T）")
+                Button {
                     model.openQuickConnect()
                 } label: {
                     Image(systemName: "plus")
                 }
-                .help("新建连接")
+                .help("新建 SSH 连接（⌘N）")
             }
             .padding(8)
         }
@@ -81,7 +109,11 @@ struct ContentView: View {
                 .font(.largeTitle)
             Text("从左侧打开已保存会话，或快速连接一台主机。")
                 .foregroundStyle(.secondary)
-            Button("快速连接") { model.openQuickConnect() }
+            HStack(spacing: 12) {
+                Button("快速连接") { model.openQuickConnect() }
+                    .buttonStyle(.borderedProminent)
+                Button("打开本地终端") { model.openLocalTerminal() }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

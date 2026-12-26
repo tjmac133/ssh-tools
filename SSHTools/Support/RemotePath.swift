@@ -15,8 +15,10 @@ enum RemotePath {
                 continue
             }
             if piece == ".." {
-                if !parts.isEmpty {
+                if let last = parts.last, last != ".." {
                     parts.removeLast()
+                } else if !isAbsolute {
+                    parts.append("..")
                 }
                 continue
             }

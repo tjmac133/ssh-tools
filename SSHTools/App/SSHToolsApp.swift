@@ -17,12 +17,24 @@ struct SSHToolsApp: App {
                 }
                 .keyboardShortcut("n", modifiers: [.command])
 
+                Button("新建本地终端") {
+                    model.openLocalTerminal()
+                }
+                .keyboardShortcut("t", modifiers: [.command])
+
                 Button("关闭标签") {
                     if let id = model.selectedTabID {
                         model.closeTab(id)
                     }
                 }
                 .keyboardShortcut("w", modifiers: [.command])
+
+                Divider()
+
+                Button("网盘备份与同步…") {
+                    model.showCloudSyncSheet = true
+                }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
             }
         }
     }

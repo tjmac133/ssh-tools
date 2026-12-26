@@ -9,28 +9,40 @@
 /* Begin PBXBuildFile section */
 		A1B2C3D4E5F60718293A0201 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0101 /* AppModel.swift */; };
 		A1B2C3D4E5F60718293A0202 /* SSHToolsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0102 /* SSHToolsApp.swift */; };
-		A1B2C3D4E5F60718293A0203 /* SessionModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0103 /* SessionModels.swift */; };
-		A1B2C3D4E5F60718293A0204 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0104 /* KeychainStore.swift */; };
-		A1B2C3D4E5F60718293A0205 /* KnownHostStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0105 /* KnownHostStore.swift */; };
-		A1B2C3D4E5F60718293A0206 /* SessionLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0106 /* SessionLibrary.swift */; };
-		A1B2C3D4E5F60718293A0207 /* HostKeyFingerprint.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0107 /* HostKeyFingerprint.swift */; };
-		A1B2C3D4E5F60718293A0208 /* HostKeyValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0108 /* HostKeyValidator.swift */; };
-		A1B2C3D4E5F60718293A0209 /* HostMonitorService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0109 /* HostMonitorService.swift */; };
-		A1B2C3D4E5F60718293A020A /* PrivateKeyLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A010A /* PrivateKeyLoader.swift */; };
-		A1B2C3D4E5F60718293A020B /* SFTPService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A010B /* SFTPService.swift */; };
-		A1B2C3D4E5F60718293A020C /* SSHConnectionProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A010C /* SSHConnectionProbe.swift */; };
-		A1B2C3D4E5F60718293A020D /* SSHSessionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A010D /* SSHSessionController.swift */; };
-		A1B2C3D4E5F60718293A020E /* SequentialAuthentication.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A010E /* SequentialAuthentication.swift */; };
-		A1B2C3D4E5F60718293A020F /* AppDirectories.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A010F /* AppDirectories.swift */; };
-		A1B2C3D4E5F60718293A0210 /* RemotePath.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0110 /* RemotePath.swift */; };
-		A1B2C3D4E5F60718293A0211 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0111 /* ContentView.swift */; };
-		A1B2C3D4E5F60718293A0212 /* FileBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0112 /* FileBrowserView.swift */; };
-		A1B2C3D4E5F60718293A0213 /* HostMonitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0113 /* HostMonitorView.swift */; };
-		A1B2C3D4E5F60718293A0214 /* RemoteEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0114 /* RemoteEditorView.swift */; };
-		A1B2C3D4E5F60718293A0215 /* SessionEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0115 /* SessionEditorView.swift */; };
-		A1B2C3D4E5F60718293A0216 /* SessionWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0116 /* SessionWorkspaceView.swift */; };
-		A1B2C3D4E5F60718293A0217 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0117 /* SidebarView.swift */; };
-		A1B2C3D4E5F60718293A0218 /* TerminalHostView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0118 /* TerminalHostView.swift */; };
+		A1B2C3D4E5F60718293A0203 /* BaiduNetdiskClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0103 /* BaiduNetdiskClient.swift */; };
+		A1B2C3D4E5F60718293A0204 /* CloudBackupCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0104 /* CloudBackupCrypto.swift */; };
+		A1B2C3D4E5F60718293A0205 /* CloudSyncService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0105 /* CloudSyncService.swift */; };
+		A1B2C3D4E5F60718293A0206 /* WebDAVClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0106 /* WebDAVClient.swift */; };
+		A1B2C3D4E5F60718293A0207 /* LocalFileService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0107 /* LocalFileService.swift */; };
+		A1B2C3D4E5F60718293A0208 /* LocalTerminalProcess.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0108 /* LocalTerminalProcess.swift */; };
+		A1B2C3D4E5F60718293A0209 /* CloudSyncModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0109 /* CloudSyncModels.swift */; };
+		A1B2C3D4E5F60718293A020A /* SessionModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A010A /* SessionModels.swift */; };
+		A1B2C3D4E5F60718293A020B /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A010B /* KeychainStore.swift */; };
+		A1B2C3D4E5F60718293A020C /* KnownHostStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A010C /* KnownHostStore.swift */; };
+		A1B2C3D4E5F60718293A020D /* SessionLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A010D /* SessionLibrary.swift */; };
+		A1B2C3D4E5F60718293A020E /* HostKeyFingerprint.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A010E /* HostKeyFingerprint.swift */; };
+		A1B2C3D4E5F60718293A020F /* HostKeyValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A010F /* HostKeyValidator.swift */; };
+		A1B2C3D4E5F60718293A0210 /* HostMonitorService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0110 /* HostMonitorService.swift */; };
+		A1B2C3D4E5F60718293A0211 /* PrivateKeyLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0111 /* PrivateKeyLoader.swift */; };
+		A1B2C3D4E5F60718293A0212 /* SFTPService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0112 /* SFTPService.swift */; };
+		A1B2C3D4E5F60718293A0213 /* SSHConnectionProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0113 /* SSHConnectionProbe.swift */; };
+		A1B2C3D4E5F60718293A0214 /* SSHSessionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0114 /* SSHSessionController.swift */; };
+		A1B2C3D4E5F60718293A0215 /* SequentialAuthentication.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0115 /* SequentialAuthentication.swift */; };
+		A1B2C3D4E5F60718293A0216 /* AppDirectories.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0116 /* AppDirectories.swift */; };
+		A1B2C3D4E5F60718293A0217 /* RemotePath.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0117 /* RemotePath.swift */; };
+		A1B2C3D4E5F60718293A0218 /* CommandSafetyAdvisor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0118 /* CommandSafetyAdvisor.swift */; };
+		A1B2C3D4E5F60718293A0219 /* TerminalOutputHighlighter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0119 /* TerminalOutputHighlighter.swift */; };
+		A1B2C3D4E5F60718293A021A /* TerminalPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A011A /* TerminalPreferences.swift */; };
+		A1B2C3D4E5F60718293A021B /* CloudSyncView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A011B /* CloudSyncView.swift */; };
+		A1B2C3D4E5F60718293A021C /* CommandAssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A011C /* CommandAssistantView.swift */; };
+		A1B2C3D4E5F60718293A021D /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A011D /* ContentView.swift */; };
+		A1B2C3D4E5F60718293A021E /* FileBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A011E /* FileBrowserView.swift */; };
+		A1B2C3D4E5F60718293A021F /* HostMonitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A011F /* HostMonitorView.swift */; };
+		A1B2C3D4E5F60718293A0220 /* RemoteEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0120 /* RemoteEditorView.swift */; };
+		A1B2C3D4E5F60718293A0221 /* SessionEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0121 /* SessionEditorView.swift */; };
+		A1B2C3D4E5F60718293A0222 /* SessionWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0122 /* SessionWorkspaceView.swift */; };
+		A1B2C3D4E5F60718293A0223 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0123 /* SidebarView.swift */; };
+		A1B2C3D4E5F60718293A0224 /* TerminalHostView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0124 /* TerminalHostView.swift */; };
 		A1B2C3D4E5F60718293A0011 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0010 /* Assets.xcassets */; };
 		A1B2C3D4E5F60718293A0027 /* Citadel in Frameworks */ = {isa = PBXBuildFile; productRef = A1B2C3D4E5F60718293A0025 /* Citadel */; };
 		A1B2C3D4E5F60718293A0028 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = A1B2C3D4E5F60718293A0026 /* SwiftTerm */; };
@@ -41,28 +53,40 @@
 /* Begin PBXFileReference section */
 		A1B2C3D4E5F60718293A0101 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/App/AppModel.swift; sourceTree = SOURCE_ROOT; };
 		A1B2C3D4E5F60718293A0102 /* SSHToolsApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/App/SSHToolsApp.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0103 /* SessionModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Models/SessionModels.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0104 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Persistence/KeychainStore.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0105 /* KnownHostStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Persistence/KnownHostStore.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0106 /* SessionLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Persistence/SessionLibrary.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0107 /* HostKeyFingerprint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/SSH/HostKeyFingerprint.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0108 /* HostKeyValidator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/SSH/HostKeyValidator.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0109 /* HostMonitorService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/SSH/HostMonitorService.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A010A /* PrivateKeyLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/SSH/PrivateKeyLoader.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A010B /* SFTPService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/SSH/SFTPService.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A010C /* SSHConnectionProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/SSH/SSHConnectionProbe.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A010D /* SSHSessionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/SSH/SSHSessionController.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A010E /* SequentialAuthentication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/SSH/SequentialAuthentication.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A010F /* AppDirectories.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Support/AppDirectories.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0110 /* RemotePath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Support/RemotePath.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0111 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/ContentView.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0112 /* FileBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/FileBrowserView.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0113 /* HostMonitorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/HostMonitorView.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0114 /* RemoteEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/RemoteEditorView.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0115 /* SessionEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/SessionEditorView.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0116 /* SessionWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/SessionWorkspaceView.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0117 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/SidebarView.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0118 /* TerminalHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/TerminalHostView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0103 /* BaiduNetdiskClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/CloudSync/BaiduNetdiskClient.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0104 /* CloudBackupCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/CloudSync/CloudBackupCrypto.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0105 /* CloudSyncService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/CloudSync/CloudSyncService.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0106 /* WebDAVClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/CloudSync/WebDAVClient.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0107 /* LocalFileService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Local/LocalFileService.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0108 /* LocalTerminalProcess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Local/LocalTerminalProcess.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0109 /* CloudSyncModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Models/CloudSyncModels.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A010A /* SessionModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Models/SessionModels.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A010B /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Persistence/KeychainStore.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A010C /* KnownHostStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Persistence/KnownHostStore.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A010D /* SessionLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Persistence/SessionLibrary.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A010E /* HostKeyFingerprint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/SSH/HostKeyFingerprint.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A010F /* HostKeyValidator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/SSH/HostKeyValidator.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0110 /* HostMonitorService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/SSH/HostMonitorService.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0111 /* PrivateKeyLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/SSH/PrivateKeyLoader.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0112 /* SFTPService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/SSH/SFTPService.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0113 /* SSHConnectionProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/SSH/SSHConnectionProbe.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0114 /* SSHSessionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/SSH/SSHSessionController.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0115 /* SequentialAuthentication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/SSH/SequentialAuthentication.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0116 /* AppDirectories.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Support/AppDirectories.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0117 /* RemotePath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Support/RemotePath.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0118 /* CommandSafetyAdvisor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Terminal/CommandSafetyAdvisor.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0119 /* TerminalOutputHighlighter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Terminal/TerminalOutputHighlighter.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A011A /* TerminalPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Terminal/TerminalPreferences.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A011B /* CloudSyncView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/CloudSyncView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A011C /* CommandAssistantView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/CommandAssistantView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A011D /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/ContentView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A011E /* FileBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/FileBrowserView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A011F /* HostMonitorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/HostMonitorView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0120 /* RemoteEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/RemoteEditorView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0121 /* SessionEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/SessionEditorView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0122 /* SessionWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/SessionWorkspaceView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0123 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/SidebarView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0124 /* TerminalHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/TerminalHostView.swift; sourceTree = SOURCE_ROOT; };
 		A1B2C3D4E5F60718293A0010 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = SSHTools/Assets.xcassets; sourceTree = SOURCE_ROOT; };
 		A1B2C3D4E5F60718293A0012 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = SSHTools/Info.plist; sourceTree = SOURCE_ROOT; };
 		A1B2C3D4E5F60718293A0013 /* SSHTools.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SSHTools/SSHTools.entitlements; sourceTree = SOURCE_ROOT; };
@@ -97,28 +121,40 @@
 			children = (
 				A1B2C3D4E5F60718293A0101 /* AppModel.swift */,
 				A1B2C3D4E5F60718293A0102 /* SSHToolsApp.swift */,
-				A1B2C3D4E5F60718293A0103 /* SessionModels.swift */,
-				A1B2C3D4E5F60718293A0104 /* KeychainStore.swift */,
-				A1B2C3D4E5F60718293A0105 /* KnownHostStore.swift */,
-				A1B2C3D4E5F60718293A0106 /* SessionLibrary.swift */,
-				A1B2C3D4E5F60718293A0107 /* HostKeyFingerprint.swift */,
-				A1B2C3D4E5F60718293A0108 /* HostKeyValidator.swift */,
-				A1B2C3D4E5F60718293A0109 /* HostMonitorService.swift */,
-				A1B2C3D4E5F60718293A010A /* PrivateKeyLoader.swift */,
-				A1B2C3D4E5F60718293A010B /* SFTPService.swift */,
-				A1B2C3D4E5F60718293A010C /* SSHConnectionProbe.swift */,
-				A1B2C3D4E5F60718293A010D /* SSHSessionController.swift */,
-				A1B2C3D4E5F60718293A010E /* SequentialAuthentication.swift */,
-				A1B2C3D4E5F60718293A010F /* AppDirectories.swift */,
-				A1B2C3D4E5F60718293A0110 /* RemotePath.swift */,
-				A1B2C3D4E5F60718293A0111 /* ContentView.swift */,
-				A1B2C3D4E5F60718293A0112 /* FileBrowserView.swift */,
-				A1B2C3D4E5F60718293A0113 /* HostMonitorView.swift */,
-				A1B2C3D4E5F60718293A0114 /* RemoteEditorView.swift */,
-				A1B2C3D4E5F60718293A0115 /* SessionEditorView.swift */,
-				A1B2C3D4E5F60718293A0116 /* SessionWorkspaceView.swift */,
-				A1B2C3D4E5F60718293A0117 /* SidebarView.swift */,
-				A1B2C3D4E5F60718293A0118 /* TerminalHostView.swift */,
+				A1B2C3D4E5F60718293A0103 /* BaiduNetdiskClient.swift */,
+				A1B2C3D4E5F60718293A0104 /* CloudBackupCrypto.swift */,
+				A1B2C3D4E5F60718293A0105 /* CloudSyncService.swift */,
+				A1B2C3D4E5F60718293A0106 /* WebDAVClient.swift */,
+				A1B2C3D4E5F60718293A0107 /* LocalFileService.swift */,
+				A1B2C3D4E5F60718293A0108 /* LocalTerminalProcess.swift */,
+				A1B2C3D4E5F60718293A0109 /* CloudSyncModels.swift */,
+				A1B2C3D4E5F60718293A010A /* SessionModels.swift */,
+				A1B2C3D4E5F60718293A010B /* KeychainStore.swift */,
+				A1B2C3D4E5F60718293A010C /* KnownHostStore.swift */,
+				A1B2C3D4E5F60718293A010D /* SessionLibrary.swift */,
+				A1B2C3D4E5F60718293A010E /* HostKeyFingerprint.swift */,
+				A1B2C3D4E5F60718293A010F /* HostKeyValidator.swift */,
+				A1B2C3D4E5F60718293A0110 /* HostMonitorService.swift */,
+				A1B2C3D4E5F60718293A0111 /* PrivateKeyLoader.swift */,
+				A1B2C3D4E5F60718293A0112 /* SFTPService.swift */,
+				A1B2C3D4E5F60718293A0113 /* SSHConnectionProbe.swift */,
+				A1B2C3D4E5F60718293A0114 /* SSHSessionController.swift */,
+				A1B2C3D4E5F60718293A0115 /* SequentialAuthentication.swift */,
+				A1B2C3D4E5F60718293A0116 /* AppDirectories.swift */,
+				A1B2C3D4E5F60718293A0117 /* RemotePath.swift */,
+				A1B2C3D4E5F60718293A0118 /* CommandSafetyAdvisor.swift */,
+				A1B2C3D4E5F60718293A0119 /* TerminalOutputHighlighter.swift */,
+				A1B2C3D4E5F60718293A011A /* TerminalPreferences.swift */,
+				A1B2C3D4E5F60718293A011B /* CloudSyncView.swift */,
+				A1B2C3D4E5F60718293A011C /* CommandAssistantView.swift */,
+				A1B2C3D4E5F60718293A011D /* ContentView.swift */,
+				A1B2C3D4E5F60718293A011E /* FileBrowserView.swift */,
+				A1B2C3D4E5F60718293A011F /* HostMonitorView.swift */,
+				A1B2C3D4E5F60718293A0120 /* RemoteEditorView.swift */,
+				A1B2C3D4E5F60718293A0121 /* SessionEditorView.swift */,
+				A1B2C3D4E5F60718293A0122 /* SessionWorkspaceView.swift */,
+				A1B2C3D4E5F60718293A0123 /* SidebarView.swift */,
+				A1B2C3D4E5F60718293A0124 /* TerminalHostView.swift */,
 				A1B2C3D4E5F60718293A0010 /* Assets.xcassets */,
 				A1B2C3D4E5F60718293A0012 /* Info.plist */,
 				A1B2C3D4E5F60718293A0013 /* SSHTools.entitlements */,
@@ -218,28 +254,40 @@
 			files = (
 				A1B2C3D4E5F60718293A0201 /* AppModel.swift in Sources */,
 				A1B2C3D4E5F60718293A0202 /* SSHToolsApp.swift in Sources */,
-				A1B2C3D4E5F60718293A0203 /* SessionModels.swift in Sources */,
-				A1B2C3D4E5F60718293A0204 /* KeychainStore.swift in Sources */,
-				A1B2C3D4E5F60718293A0205 /* KnownHostStore.swift in Sources */,
-				A1B2C3D4E5F60718293A0206 /* SessionLibrary.swift in Sources */,
-				A1B2C3D4E5F60718293A0207 /* HostKeyFingerprint.swift in Sources */,
-				A1B2C3D4E5F60718293A0208 /* HostKeyValidator.swift in Sources */,
-				A1B2C3D4E5F60718293A0209 /* HostMonitorService.swift in Sources */,
-				A1B2C3D4E5F60718293A020A /* PrivateKeyLoader.swift in Sources */,
-				A1B2C3D4E5F60718293A020B /* SFTPService.swift in Sources */,
-				A1B2C3D4E5F60718293A020C /* SSHConnectionProbe.swift in Sources */,
-				A1B2C3D4E5F60718293A020D /* SSHSessionController.swift in Sources */,
-				A1B2C3D4E5F60718293A020E /* SequentialAuthentication.swift in Sources */,
-				A1B2C3D4E5F60718293A020F /* AppDirectories.swift in Sources */,
-				A1B2C3D4E5F60718293A0210 /* RemotePath.swift in Sources */,
-				A1B2C3D4E5F60718293A0211 /* ContentView.swift in Sources */,
-				A1B2C3D4E5F60718293A0212 /* FileBrowserView.swift in Sources */,
-				A1B2C3D4E5F60718293A0213 /* HostMonitorView.swift in Sources */,
-				A1B2C3D4E5F60718293A0214 /* RemoteEditorView.swift in Sources */,
-				A1B2C3D4E5F60718293A0215 /* SessionEditorView.swift in Sources */,
-				A1B2C3D4E5F60718293A0216 /* SessionWorkspaceView.swift in Sources */,
-				A1B2C3D4E5F60718293A0217 /* SidebarView.swift in Sources */,
-				A1B2C3D4E5F60718293A0218 /* TerminalHostView.swift in Sources */,
+				A1B2C3D4E5F60718293A0203 /* BaiduNetdiskClient.swift in Sources */,
+				A1B2C3D4E5F60718293A0204 /* CloudBackupCrypto.swift in Sources */,
+				A1B2C3D4E5F60718293A0205 /* CloudSyncService.swift in Sources */,
+				A1B2C3D4E5F60718293A0206 /* WebDAVClient.swift in Sources */,
+				A1B2C3D4E5F60718293A0207 /* LocalFileService.swift in Sources */,
+				A1B2C3D4E5F60718293A0208 /* LocalTerminalProcess.swift in Sources */,
+				A1B2C3D4E5F60718293A0209 /* CloudSyncModels.swift in Sources */,
+				A1B2C3D4E5F60718293A020A /* SessionModels.swift in Sources */,
+				A1B2C3D4E5F60718293A020B /* KeychainStore.swift in Sources */,
+				A1B2C3D4E5F60718293A020C /* KnownHostStore.swift in Sources */,
+				A1B2C3D4E5F60718293A020D /* SessionLibrary.swift in Sources */,
+				A1B2C3D4E5F60718293A020E /* HostKeyFingerprint.swift in Sources */,
+				A1B2C3D4E5F60718293A020F /* HostKeyValidator.swift in Sources */,
+				A1B2C3D4E5F60718293A0210 /* HostMonitorService.swift in Sources */,
+				A1B2C3D4E5F60718293A0211 /* PrivateKeyLoader.swift in Sources */,
+				A1B2C3D4E5F60718293A0212 /* SFTPService.swift in Sources */,
+				A1B2C3D4E5F60718293A0213 /* SSHConnectionProbe.swift in Sources */,
+				A1B2C3D4E5F60718293A0214 /* SSHSessionController.swift in Sources */,
+				A1B2C3D4E5F60718293A0215 /* SequentialAuthentication.swift in Sources */,
+				A1B2C3D4E5F60718293A0216 /* AppDirectories.swift in Sources */,
+				A1B2C3D4E5F60718293A0217 /* RemotePath.swift in Sources */,
+				A1B2C3D4E5F60718293A0218 /* CommandSafetyAdvisor.swift in Sources */,
+				A1B2C3D4E5F60718293A0219 /* TerminalOutputHighlighter.swift in Sources */,
+				A1B2C3D4E5F60718293A021A /* TerminalPreferences.swift in Sources */,
+				A1B2C3D4E5F60718293A021B /* CloudSyncView.swift in Sources */,
+				A1B2C3D4E5F60718293A021C /* CommandAssistantView.swift in Sources */,
+				A1B2C3D4E5F60718293A021D /* ContentView.swift in Sources */,
+				A1B2C3D4E5F60718293A021E /* FileBrowserView.swift in Sources */,
+				A1B2C3D4E5F60718293A021F /* HostMonitorView.swift in Sources */,
+				A1B2C3D4E5F60718293A0220 /* RemoteEditorView.swift in Sources */,
+				A1B2C3D4E5F60718293A0221 /* SessionEditorView.swift in Sources */,
+				A1B2C3D4E5F60718293A0222 /* SessionWorkspaceView.swift in Sources */,
+				A1B2C3D4E5F60718293A0223 /* SidebarView.swift in Sources */,
+				A1B2C3D4E5F60718293A0224 /* TerminalHostView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

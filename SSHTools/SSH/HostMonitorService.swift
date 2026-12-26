@@ -12,57 +12,67 @@ struct HostMonitorSnapshot: Equatable {
     var memoryText: String
     var diskText: String
     var networkText: String
-    var rawError: String?
 }
 
 /// 通过已登录的 SSH 连接采集远端 CPU、内存、磁盘和网络概况。
 enum HostMonitorService {
     static func collect(client: SSHClient) async throws -> HostMonitorSnapshot {
-        var osBuffer = try await client.executeCommand(shell("uname -s"), maxResponseSize: 1_024)
-        let os = (osBuffer.readString(length: osBuffer.readableBytes) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let command = os == "Darwin" ? darwinCommand : linuxCommand
-        var buffer = try await client.executeCommand(shell(command), maxResponseSize: 64_000)
+        var buffer = try await client.executeCommand(shell(probeCommand), maxResponseSize: 64_000)
         let output = buffer.readString(length: buffer.readableBytes) ?? ""
         return parse(output, collectedAt: Date())
     }
 
-    /// Linux 用 /proc 和常见命令，避免依赖图形化工具。
-    private static let linuxCommand = """
-    echo '##OS##'
-    uname -srm
-    echo '##UPTIME##'
-    (uptime -p 2>/dev/null || uptime)
-    echo '##LOAD##'
-    cat /proc/loadavg 2>/dev/null || true
-    echo '##CPU##'
-    (nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo)
-    echo '##MEM##'
-    (free -m 2>/dev/null || awk '/MemTotal|MemAvailable/ {print}' /proc/meminfo)
-    echo '##DISK##'
-    df -hP / 2>/dev/null | tail -n +1
-    echo '##NET##'
-    (ip -br addr 2>/dev/null || ifconfig 2>/dev/null || true)
-    """
+    /// 采集本机运行状态（用于本地控制台会话）。
+    static func collectLocal() async throws -> HostMonitorSnapshot {
+        try await Task.detached(priority: .utility) {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", probeCommand]
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = Pipe()
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            let output = String(data: data, encoding: .utf8) ?? ""
+            return parse(output, collectedAt: Date())
+        }.value
+    }
 
-    /// macOS 远端没有 /proc，改用 sysctl、vm_stat 和 ifconfig。
-    private static let darwinCommand = """
-    echo '##OS##'
-    uname -srm
-    echo '##UPTIME##'
-    uptime
-    echo '##LOAD##'
-    sysctl -n vm.loadavg
-    echo '##CPU##'
-    sysctl -n hw.ncpu
-    echo '##MEM##'
-    sysctl -n hw.memsize
-    vm_stat
-    echo '##DISK##'
-    df -hP / 
-    echo '##NET##'
-    ifconfig
+    /// 单次执行采集脚本：按系统类型分支，减少一次 SSH channel 开销。
+    private static let probeCommand = """
+    if [ "$(uname -s)" = "Darwin" ]; then
+      echo '##OS##'
+      uname -srm
+      echo '##UPTIME##'
+      uptime
+      echo '##LOAD##'
+      sysctl -n vm.loadavg
+      echo '##CPU##'
+      sysctl -n hw.ncpu
+      echo '##MEM##'
+      sysctl -n hw.memsize
+      vm_stat
+      echo '##DISK##'
+      df -hP /
+      echo '##NET##'
+      ifconfig
+    else
+      echo '##OS##'
+      uname -srm
+      echo '##UPTIME##'
+      (uptime -p 2>/dev/null || uptime)
+      echo '##LOAD##'
+      cat /proc/loadavg 2>/dev/null || true
+      echo '##CPU##'
+      (nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo)
+      echo '##MEM##'
+      (free -m 2>/dev/null || awk '/MemTotal|MemAvailable/ {print}' /proc/meminfo)
+      echo '##DISK##'
+      df -hP / 2>/dev/null | tail -n +1
+      echo '##NET##'
+      (ip -br addr 2>/dev/null || ifconfig 2>/dev/null || true)
+    fi
     """
 
     private static func parse(_ output: String, collectedAt: Date) -> HostMonitorSnapshot {
@@ -75,8 +85,7 @@ enum HostMonitorService {
             cpuText: formatCPU(sections["CPU"]),
             memoryText: sections["MEM"] ?? "—",
             diskText: sections["DISK"] ?? "—",
-            networkText: sections["NET"] ?? "—",
-            rawError: nil
+            networkText: sections["NET"] ?? "—"
         )
     }
 

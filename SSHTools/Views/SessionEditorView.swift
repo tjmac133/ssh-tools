@@ -72,13 +72,11 @@ struct SessionEditorView: View {
 
             HStack {
                 Button("测试") {
-                    Task {
-                        await probe.test(
-                            session: draft,
-                            password: password.isEmpty ? nil : password,
-                            passphrase: passphrase.isEmpty ? nil : passphrase
-                        )
-                    }
+                    probe.startTest(
+                        session: draft,
+                        password: password.isEmpty ? nil : password,
+                        passphrase: passphrase.isEmpty ? nil : passphrase
+                    )
                 }
                 .disabled(probe.isTesting
                           || draft.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -88,8 +86,12 @@ struct SessionEditorView: View {
                         .controlSize(.small)
                 }
                 Spacer()
-                Button("取消", action: onCancel)
+                Button("取消") {
+                    probe.cancel()
+                    onCancel()
+                }
                 Button("保存并连接") {
+                    probe.cancel()
                     onSave(draft, password.isEmpty ? nil : password, passphrase.isEmpty ? nil : passphrase)
                 }
                 .keyboardShortcut(.defaultAction)
@@ -104,6 +106,9 @@ struct SessionEditorView: View {
                 probe.resolveHostKey(accepted: accepted)
             }
             .interactiveDismissDisabled()
+        }
+        .onDisappear {
+            probe.cancel()
         }
     }
 

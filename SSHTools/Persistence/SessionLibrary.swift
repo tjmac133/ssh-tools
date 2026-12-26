@@ -84,6 +84,29 @@ final class SessionLibrary: ObservableObject {
         persist()
     }
 
+    func makeSnapshot() -> SessionLibrarySnapshot {
+        SessionLibrarySnapshot(groups: groups, sessions: sessions)
+    }
+
+    /// 合并从网盘恢复的分组与会话，同 ID 会话保留更新时间较新的记录。
+    func mergeSnapshot(_ snapshot: SessionLibrarySnapshot) {
+        var groupMap = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
+        for group in snapshot.groups {
+            groupMap[group.id] = group
+        }
+        groups = groupMap.values.sorted { $0.sortOrder < $1.sortOrder }
+
+        var sessionMap = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0) })
+        for incoming in snapshot.sessions {
+            if let existing = sessionMap[incoming.id], existing.updatedAt > incoming.updatedAt {
+                continue
+            }
+            sessionMap[incoming.id] = incoming
+        }
+        sessions = Array(sessionMap.values)
+        persist()
+    }
+
     private func persist() {
         sessions.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         let snapshot = SessionLibrarySnapshot(groups: groups, sessions: sessions)

@@ -14,7 +14,7 @@ actor SFTPService {
         try await client.getRealPath(atPath: path)
     }
 
-    func list(directory: String) async throws -> [RemoteFileItem] {
+    func list(directory: String) async throws -> (resolvedPath: String, items: [RemoteFileItem]) {
         let resolved = try await client.getRealPath(atPath: directory)
         let listings = try await client.listDirectory(atPath: resolved)
         var items: [RemoteFileItem] = []
@@ -26,11 +26,12 @@ actor SFTPService {
                     continue
                 }
                 let path = RemotePath.join(resolved, name)
+                let isDir = await resolveIsDirectory(component, path: path)
                 items.append(
                     RemoteFileItem(
                         name: name,
                         path: path,
-                        isDirectory: Self.isDirectory(component),
+                        isDirectory: isDir,
                         size: component.attributes.size,
                         permissions: component.attributes.permissions,
                         modifiedAt: component.attributes.accessModificationTime?.modificationTime
@@ -39,12 +40,13 @@ actor SFTPService {
             }
         }
 
-        return items.sorted { lhs, rhs in
+        let sorted = items.sorted { lhs, rhs in
             if lhs.isDirectory != rhs.isDirectory {
                 return lhs.isDirectory && !rhs.isDirectory
             }
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
+        return (resolved, sorted)
     }
 
     func readText(path: String, maxBytes: Int = 1_500_000) async throws -> String {
@@ -69,8 +71,9 @@ actor SFTPService {
     func writeText(path: String, text: String) async throws {
         var buffer = ByteBufferAllocator().buffer(capacity: text.utf8.count)
         buffer.writeString(text)
+        let payload = buffer
         try await client.withFile(filePath: path, flags: [.write, .create, .truncate]) { file in
-            try await file.write(buffer)
+            try await file.write(payload)
         }
     }
 
@@ -78,8 +81,9 @@ actor SFTPService {
         let data = try Data(contentsOf: localURL)
         var buffer = ByteBufferAllocator().buffer(capacity: data.count)
         buffer.writeBytes(data)
+        let payload = buffer
         try await client.withFile(filePath: remotePath, flags: [.write, .create, .truncate]) { file in
-            try await file.write(buffer)
+            try await file.write(payload)
         }
     }
 
@@ -98,13 +102,30 @@ actor SFTPService {
         try? await client.close()
     }
 
-    private static func isDirectory(_ component: SFTPPathComponent) -> Bool {
+    private func resolveIsDirectory(_ component: SFTPPathComponent, path: String) async -> Bool {
         if component.longname.hasPrefix("d") {
             return true
         }
         if let permissions = component.attributes.permissions {
-            return (permissions & 0o170000) == 0o040000
+            let fileType = permissions & 0o170000
+            if fileType == 0o040000 {
+                return true
+            }
+            if fileType == 0o120000 {
+                return await isSymlinkTargetDirectory(path: path)
+            }
+        }
+        if component.longname.hasPrefix("l") {
+            return await isSymlinkTargetDirectory(path: path)
         }
         return false
+    }
+
+    private func isSymlinkTargetDirectory(path: String) async -> Bool {
+        guard let targetAttrs = try? await client.getAttributes(at: path),
+              let permissions = targetAttrs.permissions else {
+            return false
+        }
+        return (permissions & 0o170000) == 0o040000
     }
 }

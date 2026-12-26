@@ -35,13 +35,32 @@ final class KnownHostStore: @unchecked Sendable {
         persist(snapshot)
     }
 
+    func allRecords() -> [KnownHostRecord] {
+        lock.lock()
+        defer { lock.unlock() }
+        return Array(records.values)
+    }
+
+    func importRecords(_ incoming: [KnownHostRecord]) {
+        lock.lock()
+        for record in incoming {
+            if let existing = records[record.identity], existing.trustedAt >= record.trustedAt {
+                continue
+            }
+            records[record.identity] = record
+        }
+        let snapshot = Array(records.values)
+        lock.unlock()
+        persist(snapshot)
+    }
+
     private func load() {
         guard let data = try? Data(contentsOf: fileURL) else { return }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let list = try? decoder.decode([KnownHostRecord].self, from: data) else { return }
         lock.lock()
-        records = Dictionary(uniqueKeysWithValues: list.map { ($0.identity, $0) })
+        records = Dictionary(list.map { ($0.identity, $0) }, uniquingKeysWith: { _, latest in latest })
         lock.unlock()
     }
 

@@ -6,6 +6,11 @@ import NIOSSH
 /// 一个已打开标签对应的 SSH 会话：登录、终端、SFTP、断线提示。
 @MainActor
 final class SSHSessionController: ObservableObject, Identifiable {
+    enum Kind: Equatable {
+        case ssh
+        case local(shellPath: String, workingDirectory: String)
+    }
+
     enum State: Equatable {
         case idle
         case connecting
@@ -15,6 +20,7 @@ final class SSHSessionController: ObservableObject, Identifiable {
     }
 
     let id = UUID()
+    let kind: Kind
     @Published var session: SSHSession
     @Published var state: State = .idle
     @Published var tabTitle: String
@@ -29,6 +35,7 @@ final class SSHSessionController: ObservableObject, Identifiable {
     @Published var editorPath: String?
     @Published var editorText: String = ""
     @Published var editorDirty = false
+    @Published var pendingOpenPath: String?
     @Published var showFileBrowser = true
     @Published var followTerminalDirectory = true
     @Published var lastTerminalDirectory: String?
@@ -36,11 +43,23 @@ final class SSHSessionController: ObservableObject, Identifiable {
     @Published var hostMonitor: HostMonitorSnapshot?
     @Published var hostMonitorError: String?
     @Published var isCollectingHostMonitor = false
+    @Published var showCommandAssistant = false
+    @Published var commandWarning: String?
+    @Published var inlineCommandSuggestions: [CommandSnippet] = []
+
+    var onSessionUpdated: ((SSHSession) -> Void)?
 
     private var client: SSHClient?
     private var sftp: SFTPService?
+    private var localProcess: LocalTerminalProcess?
+    private let outputHighlighter = TerminalOutputHighlighter()
+    private var inputLineBuffer = ""
     private var stdinWriter: TTYStdinWriter?
+    private var stdinContinuation: AsyncStream<ByteBuffer>.Continuation?
+    private var stdinTask: Task<Void, Never>?
+    private var connectTask: Task<Void, Never>?
     private var ptyTask: Task<Void, Never>?
+    private var hostMonitorTask: Task<Void, Never>?
     private var pendingPassword: String?
     private var pendingPassphrase: String?
     private var rememberPasswordChoice = false
@@ -48,19 +67,54 @@ final class SSHSessionController: ObservableObject, Identifiable {
     private var hostKeyContinuation: CheckedContinuation<Bool, Never>?
     private var credentialContinuation: CheckedContinuation<String?, Never>?
     private var userClosed = false
+    private var connectionGeneration: UInt64 = 0
     private var lastCols = 80
     private var lastRows = 24
     private var homeDirectory = "."
     private var applyingTerminalDirectory = false
-    private var hostMonitorTask: Task<Void, Never>?
 
     weak var terminalSink: TerminalSink?
 
-    init(session: SSHSession, password: String? = nil, passphrase: String? = nil) {
+    init(
+        session: SSHSession,
+        password: String? = nil,
+        passphrase: String? = nil,
+        onSessionUpdated: ((SSHSession) -> Void)? = nil
+    ) {
+        self.kind = .ssh
         self.session = session
         self.tabTitle = session.name
         self.pendingPassword = password
         self.pendingPassphrase = passphrase
+        self.onSessionUpdated = onSessionUpdated
+    }
+
+    init(localName: String = "本地终端", workingDirectory: String = NSHomeDirectory()) {
+        let shell = LocalTerminalProcess.defaultShell()
+        self.kind = .local(shellPath: shell, workingDirectory: workingDirectory)
+        self.session = SSHSession(
+            name: localName,
+            host: "localhost",
+            port: 0,
+            username: NSUserName(),
+            authMethod: .password
+        )
+        self.tabTitle = localName
+        self.showFileBrowser = false
+    }
+
+    var isLocal: Bool {
+        if case .local = kind { return true }
+        return false
+    }
+
+    var connectionSummary: String {
+        switch kind {
+        case .ssh:
+            return session.displayTarget
+        case .local(let shellPath, _):
+            return "本地终端 · \(shellPath)"
+        }
     }
 
     var isConnected: Bool {
@@ -71,22 +125,88 @@ final class SSHSessionController: ObservableObject, Identifiable {
     func connect() {
         guard state != .connecting, !isConnected else { return }
         userClosed = false
+        connectionGeneration &+= 1
+        let generation = connectionGeneration
+
+        if case .local(let shellPath, let workingDirectory) = kind {
+            connectLocal(shellPath: shellPath, workingDirectory: workingDirectory, generation: generation)
+            return
+        }
+
         state = .connecting
         bannerMessage = "正在连接 \(session.displayTarget)…"
-        Task { await self.performConnect() }
+        connectTask?.cancel()
+        connectTask = Task { [weak self] in
+            await self?.performConnect(generation: generation)
+        }
+    }
+
+    private func connectLocal(shellPath: String, workingDirectory: String, generation: UInt64) {
+        state = .connecting
+        bannerMessage = "正在启动本地终端…"
+
+        let process = LocalTerminalProcess(
+            shellPath: shellPath,
+            workingDirectory: workingDirectory,
+            onOutput: { [weak self] bytes in
+                Task { @MainActor [weak self] in
+                    guard let self, self.connectionGeneration == generation else { return }
+                    self.feedTerminal(bytes)
+                }
+            },
+            onExit: { [weak self] exitCode in
+                Task { @MainActor [weak self] in
+                    guard let self, self.connectionGeneration == generation else { return }
+                    self.localProcess = nil
+                    self.handleRemoteDisconnect(
+                        reason: "本地终端已退出（退出码 \(exitCode)）。",
+                        generation: generation
+                    )
+                }
+            }
+        )
+
+        do {
+            try process.start(cols: lastCols, rows: lastRows)
+            localProcess = process
+            currentDirectory = (workingDirectory as NSString).expandingTildeInPath
+            homeDirectory = NSHomeDirectory()
+            lastTerminalDirectory = currentDirectory
+            state = .connected
+            bannerMessage = nil
+            Task { await loadDirectory(currentDirectory) }
+            if showHostMonitor {
+                startHostMonitorLoop()
+            }
+        } catch {
+            let message = SSHConnector.describe(error)
+            state = .failed(message)
+            bannerMessage = message
+        }
     }
 
     func disconnect(reason: String = "连接已关闭。") {
         userClosed = true
+        connectionGeneration &+= 1
+        connectTask?.cancel()
+        connectTask = nil
         ptyTask?.cancel()
         ptyTask = nil
         hostMonitorTask?.cancel()
         hostMonitorTask = nil
-        stdinWriter = nil
+        stopStdinPipeline()
+        outputHighlighter.reset()
+        clearCommandTracking()
+        resolveHostKey(accepted: false)
+        resolveCredential(nil, remember: false)
+
         let sftp = self.sftp
         let client = self.client
+        let local = self.localProcess
         self.sftp = nil
         self.client = nil
+        self.localProcess = nil
+        local?.stop()
         Task {
             await sftp?.close()
             try? await client?.close()
@@ -107,27 +227,124 @@ final class SSHSessionController: ObservableObject, Identifiable {
     }
 
     func sendTerminalInput(_ data: ArraySlice<UInt8>) {
-        guard let writer = stdinWriter else { return }
+        trackInputLine(data)
+        sendRawTerminalBytes(data)
+    }
+
+    /// 从命令提醒面板填入或直接执行命令。
+    func insertCommand(_ command: String, execute: Bool) {
+        let payload = execute ? "\(command)\r" : command
+        let bytes = Array(payload.utf8)
+        if execute {
+            clearCommandTracking()
+        } else {
+            inputLineBuffer = command
+            refreshCommandAdvisories()
+        }
+        sendRawTerminalBytes(bytes[...])
+    }
+
+    /// 采纳实时输入联想：若当前输入已是目标命令前缀则只补全剩余部分，否则清行后填入。
+    func applyInlineSuggestion(_ snippet: CommandSnippet) {
+        let current = inputLineBuffer
+        if snippet.command.lowercased().hasPrefix(current.lowercased()),
+           snippet.command.count >= current.count {
+            let suffix = String(snippet.command.dropFirst(current.count))
+            let bytes = Array(suffix.utf8)
+            inputLineBuffer = snippet.command
+            refreshCommandAdvisories()
+            sendRawTerminalBytes(bytes[...])
+        } else {
+            var bytes: [UInt8] = [0x15] // Ctrl+U 清空当前行
+            bytes.append(contentsOf: snippet.command.utf8)
+            inputLineBuffer = snippet.command
+            refreshCommandAdvisories()
+            sendRawTerminalBytes(bytes[...])
+        }
+    }
+
+    func dismissCommandWarning() {
+        commandWarning = nil
+    }
+
+    private func sendRawTerminalBytes(_ data: ArraySlice<UInt8>) {
+        if let localProcess {
+            localProcess.write(Array(data))
+            return
+        }
+        guard let continuation = stdinContinuation else { return }
         var buffer = ByteBufferAllocator().buffer(capacity: data.count)
         buffer.writeBytes(data)
-        Task {
-            try? await writer.write(buffer)
+        continuation.yield(buffer)
+    }
+
+    private func feedTerminal(_ bytes: [UInt8]) {
+        let highlighted = outputHighlighter.process(bytes, config: TerminalPreferences.shared.highlightConfig)
+        terminalSink?.feed(highlighted)
+    }
+
+    private func trackInputLine(_ data: ArraySlice<UInt8>) {
+        // 忽略 ESC 转义序列（如方向键、功能键），避免污染行缓冲。
+        if data.first == 0x1B {
+            return
         }
+        for byte in data {
+            switch byte {
+            case 0x0D, 0x0A, 0x03, 0x15, 0x04: // Enter, Ctrl+C, Ctrl+U, Ctrl+D
+                clearCommandTracking()
+                return
+            case 0x7F, 0x08: // Backspace / Delete
+                if !inputLineBuffer.isEmpty {
+                    inputLineBuffer.removeLast()
+                }
+            default:
+                if byte >= 0x20, byte < 0x7F, inputLineBuffer.count < 256 {
+                    inputLineBuffer.append(Character(UnicodeScalar(byte)))
+                }
+            }
+        }
+        refreshCommandAdvisories()
+    }
+
+    private func refreshCommandAdvisories() {
+        let prefs = TerminalPreferences.shared
+        if prefs.dangerousCommandWarningEnabled {
+            commandWarning = CommandSafetyAdvisor.warning(for: inputLineBuffer)
+        } else {
+            commandWarning = nil
+        }
+        inlineCommandSuggestions = CommandSafetyAdvisor.suggestions(
+            for: inputLineBuffer,
+            snippets: prefs.allSnippets
+        )
+    }
+
+    private func clearCommandTracking() {
+        inputLineBuffer = ""
+        commandWarning = nil
+        inlineCommandSuggestions = []
     }
 
     func resizeTerminal(cols: Int, rows: Int) {
         lastCols = max(cols, 20)
         lastRows = max(rows, 8)
+        if let localProcess {
+            localProcess.resize(cols: lastCols, rows: lastRows)
+            return
+        }
         guard let writer = stdinWriter else { return }
+        let targetCols = lastCols
+        let targetRows = lastRows
         Task {
-            try? await writer.changeSize(cols: lastCols, rows: lastRows, pixelWidth: 0, pixelHeight: 0)
+            try? await writer.changeSize(cols: targetCols, rows: targetRows, pixelWidth: 0, pixelHeight: 0)
         }
     }
 
     func resolveHostKey(accepted: Bool) {
         hostKeyPrompt = nil
-        hostKeyContinuation?.resume(returning: accepted)
+        let continuation = hostKeyContinuation
         hostKeyContinuation = nil
+        continuation?.resume(returning: accepted)
     }
 
     func resolveCredential(_ value: String?, remember: Bool) {
@@ -137,8 +354,9 @@ final class SSHSessionController: ObservableObject, Identifiable {
             rememberPassphraseChoice = remember
         }
         credentialPrompt = nil
-        credentialContinuation?.resume(returning: value)
+        let continuation = credentialContinuation
         credentialContinuation = nil
+        continuation?.resume(returning: value)
     }
 
     func refreshDirectory() {
@@ -158,8 +376,22 @@ final class SSHSessionController: ObservableObject, Identifiable {
         if item.isDirectory {
             openDirectory(item.path)
         } else {
-            Task { await openTextFile(item.path) }
+            if editorPath != nil, editorDirty, editorPath != item.path {
+                pendingOpenPath = item.path
+            } else {
+                Task { await openTextFile(item.path) }
+            }
         }
+    }
+
+    func confirmDiscardAndOpenPendingFile() {
+        guard let path = pendingOpenPath else { return }
+        pendingOpenPath = nil
+        Task { await openTextFile(path) }
+    }
+
+    func cancelPendingOpenFile() {
+        pendingOpenPath = nil
     }
 
     func collapseFileBrowser() {
@@ -232,17 +464,23 @@ final class SSHSessionController: ObservableObject, Identifiable {
     }
 
     private func collectHostMonitor() async {
-        guard let client, isConnected else {
+        guard isConnected else {
             hostMonitorError = SSHToolsError.notConnected.localizedDescription
             return
         }
         isCollectingHostMonitor = true
         defer { isCollectingHostMonitor = false }
         do {
-            hostMonitor = try await HostMonitorService.collect(client: client)
+            if isLocal {
+                hostMonitor = try await HostMonitorService.collectLocal()
+            } else if let client {
+                hostMonitor = try await HostMonitorService.collect(client: client)
+            } else {
+                throw SSHToolsError.notConnected
+            }
             hostMonitorError = nil
         } catch {
-            hostMonitorError = "无法读取主机状态：\(Self.describe(error))"
+            hostMonitorError = "无法读取主机状态：\(SSHConnector.describe(error))"
         }
     }
 
@@ -265,135 +503,70 @@ final class SSHSessionController: ObservableObject, Identifiable {
         Task { await performDownload(item: item, localURL: localURL) }
     }
 
-    private func performConnect() async {
+    private func performConnect(generation: UInt64) async {
         do {
-            try validateSession()
+            try SSHConnector.validate(session)
             let password = try await resolvePasswordIfNeeded()
+            if generation != connectionGeneration || Task.isCancelled { return }
             let passphrase = try await resolvePassphraseIfNeeded()
-            try await connectOnce(password: password, passphrase: passphrase, allowAlgorithmRetry: true)
+            if generation != connectionGeneration || Task.isCancelled { return }
+
+            let client = try await SSHConnector.connect(
+                session: session,
+                password: password,
+                passphrase: passphrase
+            ) { [weak self] decision in
+                await self?.askHostKey(decision) ?? false
+            }
+
+            if generation != connectionGeneration || userClosed || Task.isCancelled {
+                try? await client.close()
+                return
+            }
+
+            try await finishConnect(
+                client: client,
+                password: password,
+                passphrase: passphrase,
+                generation: generation
+            )
         } catch {
-            if userClosed { return }
-            state = .failed(Self.describe(error))
-            bannerMessage = Self.describe(error)
+            if generation != connectionGeneration || userClosed || error is CancellationError {
+                return
+            }
+            // 清空本次尝试缓存的凭据，确保点「重试」时可以重新输入正确密码或口令。
+            pendingPassword = nil
+            pendingPassphrase = nil
+            rememberPasswordChoice = false
+            rememberPassphraseChoice = false
+            let message = SSHConnector.describe(error)
+            state = .failed(message)
+            bannerMessage = message
         }
     }
 
-    private func connectOnce(password: String?, passphrase: String?, allowAlgorithmRetry: Bool) async throws {
-        let validator = HostKeyValidator(host: session.host, port: session.port)
-        do {
-            let client = try await makeClient(
-                password: password,
-                passphrase: passphrase,
-                validator: validator,
-                algorithms: SSHAlgorithms()
-            )
-            try await finishConnect(client: client, password: password, passphrase: passphrase)
-        } catch {
-            if let decision = validator.lastDecision, Self.needsHostKeyPrompt(decision) {
-                let accepted = await askHostKey(decision)
-                if accepted {
-                    try await connectAfterTrust(decision, password: password, passphrase: passphrase)
-                    return
-                }
-                throw decisionError(decision)
-            }
-
-            if allowAlgorithmRetry {
-                let retryValidator = HostKeyValidator(host: session.host, port: session.port)
-                do {
-                    let client = try await makeClient(
-                        password: password,
-                        passphrase: passphrase,
-                        validator: retryValidator,
-                        algorithms: .all
-                    )
-                    try await finishConnect(client: client, password: password, passphrase: passphrase)
-                    return
-                } catch {
-                    if let decision = retryValidator.lastDecision, Self.needsHostKeyPrompt(decision) {
-                        let accepted = await askHostKey(decision)
-                        if accepted {
-                            try await connectAfterTrust(decision, password: password, passphrase: passphrase)
-                            return
-                        }
-                        throw decisionError(decision)
-                    }
-                    throw error
-                }
-            }
-            throw error
-        }
-    }
-
-    private func connectAfterTrust(
-        _ decision: HostKeyDecision,
-        password: String?,
-        passphrase: String?
-    ) async throws {
-        switch decision {
-        case .unknown(let record), .changed(_, let record):
-            KnownHostStore.shared.trust(record)
-        case .trusted:
-            break
-        }
-        let validator = HostKeyValidator(host: session.host, port: session.port)
-        do {
-            let client = try await makeClient(
-                password: password,
-                passphrase: passphrase,
-                validator: validator,
-                algorithms: SSHAlgorithms()
-            )
-            try await finishConnect(client: client, password: password, passphrase: passphrase)
-        } catch {
-            if let latest = validator.lastDecision, Self.needsHostKeyPrompt(latest) {
-                throw decisionError(latest)
-            }
-            let retryValidator = HostKeyValidator(host: session.host, port: session.port)
-            let client = try await makeClient(
-                password: password,
-                passphrase: passphrase,
-                validator: retryValidator,
-                algorithms: .all
-            )
-            try await finishConnect(client: client, password: password, passphrase: passphrase)
-        }
-    }
-
-    private func makeClient(
+    private func finishConnect(
+        client: SSHClient,
         password: String?,
         passphrase: String?,
-        validator: HostKeyValidator,
-        algorithms: SSHAlgorithms
-    ) async throws -> SSHClient {
-        // 先解析私钥，失败时直接中止，避免用空密码去撞认证。
-        let authentication = try Self.makeAuthentication(
-            session: session,
-            password: password,
-            passphrase: passphrase
-        )
-        let box = AuthenticationBox(authentication)
-        var settings = SSHClientSettings(
-            host: session.host,
-            port: session.port,
-            authenticationMethod: { box.method },
-            hostKeyValidator: .custom(validator)
-        )
-        settings.algorithms = algorithms
-        return try await SSHClient.connect(to: settings)
-    }
-
-    private func finishConnect(client: SSHClient, password: String?, passphrase: String?) async throws {
+        generation: UInt64
+    ) async throws {
         self.client = client
         persistSecrets(password: password, passphrase: passphrase)
 
         client.onDisconnect { [weak self] in
             Task { @MainActor in
-                self?.handleRemoteDisconnect()
+                self?.handleRemoteDisconnect(generation: generation)
             }
         }
 
         let sftpClient = try await client.openSFTP()
+        if generation != connectionGeneration || userClosed || Task.isCancelled {
+            try? await sftpClient.close()
+            try? await client.close()
+            return
+        }
+
         let service = SFTPService(client: sftpClient)
         self.sftp = service
         currentDirectory = (try? await service.realPath(".")) ?? "."
@@ -401,15 +574,41 @@ final class SSHSessionController: ObservableObject, Identifiable {
         lastTerminalDirectory = currentDirectory
         await loadDirectory(currentDirectory)
 
+        if generation != connectionGeneration || userClosed || Task.isCancelled {
+            return
+        }
+
         state = .connected
         bannerMessage = nil
-        startPTY(client: client)
+        startPTY(client: client, generation: generation)
         if showHostMonitor {
             startHostMonitorLoop()
         }
     }
 
-    private func startPTY(client: SSHClient) {
+    private func startStdinPipeline(writer: TTYStdinWriter) {
+        stopStdinPipeline()
+        stdinWriter = writer
+        let (stream, continuation) = AsyncStream<ByteBuffer>.makeStream()
+        stdinContinuation = continuation
+        stdinTask = Task {
+            for await buffer in stream {
+                if Task.isCancelled { break }
+                try? await writer.write(buffer)
+            }
+        }
+    }
+
+    private func stopStdinPipeline() {
+        stdinContinuation?.finish()
+        stdinContinuation = nil
+        stdinTask?.cancel()
+        stdinTask = nil
+        stdinWriter = nil
+    }
+
+    private func startPTY(client: SSHClient, generation: UInt64) {
+        ptyTask?.cancel()
         ptyTask = Task { [weak self] in
             guard let self else { return }
             let request = SSHChannelRequestEvent.PseudoTerminalRequest(
@@ -425,7 +624,8 @@ final class SSHSessionController: ObservableObject, Identifiable {
             do {
                 try await client.withPTY(request) { inbound, outbound in
                     await MainActor.run {
-                        self.stdinWriter = outbound
+                        guard self.connectionGeneration == generation else { return }
+                        self.startStdinPipeline(writer: outbound)
                     }
                     for try await chunk in inbound {
                         if Task.isCancelled { break }
@@ -433,33 +633,55 @@ final class SSHSessionController: ObservableObject, Identifiable {
                         case .stdout(let buffer), .stderr(let buffer):
                             let bytes = Array(buffer.readableBytesView)
                             await MainActor.run {
-                                self.terminalSink?.feed(bytes)
+                                guard self.connectionGeneration == generation else { return }
+                                self.feedTerminal(bytes)
                             }
                         }
                     }
                 }
                 await MainActor.run {
-                    self.handleRemoteDisconnect()
+                    self.handleRemoteDisconnect(generation: generation)
                 }
             } catch {
                 await MainActor.run {
                     if !self.userClosed {
-                        self.handleRemoteDisconnect(reason: "终端通道已断开：\(Self.describe(error))")
+                        self.handleRemoteDisconnect(
+                            reason: "终端通道已断开：\(SSHConnector.describe(error))",
+                            generation: generation
+                        )
                     }
                 }
             }
         }
     }
 
-    private func handleRemoteDisconnect(reason: String = "与远端的连接已断开。") {
-        guard !userClosed else { return }
-        stdinWriter = nil
+    private func handleRemoteDisconnect(
+        reason: String = "与远端的连接已断开。",
+        generation: UInt64
+    ) {
+        guard !userClosed, generation == connectionGeneration else { return }
+        stopStdinPipeline()
+        hostMonitorTask?.cancel()
+        hostMonitorTask = nil
         state = .disconnected(reason)
         bannerMessage = reason
         fileError = reason
     }
 
     private func loadDirectory(_ path: String) async {
+        if isLocal {
+            isBrowsing = true
+            defer { isBrowsing = false }
+            do {
+                let (resolved, items) = try LocalFileService.list(directory: path)
+                files = items
+                currentDirectory = resolved
+                fileError = nil
+            } catch {
+                fileError = "无法浏览目录：\(SSHConnector.describe(error))"
+            }
+            return
+        }
         guard let sftp else {
             fileError = SSHToolsError.notConnected.localizedDescription
             return
@@ -467,16 +689,27 @@ final class SSHSessionController: ObservableObject, Identifiable {
         isBrowsing = true
         defer { isBrowsing = false }
         do {
-            let resolved = try await sftp.realPath(path)
-            files = try await sftp.list(directory: resolved)
+            let (resolved, items) = try await sftp.list(directory: path)
+            files = items
             currentDirectory = resolved
             fileError = nil
         } catch {
-            fileError = "无法浏览目录：\(Self.describe(error))"
+            fileError = "无法浏览目录：\(SSHConnector.describe(error))"
         }
     }
 
     private func openTextFile(_ path: String) async {
+        if isLocal {
+            do {
+                editorText = try LocalFileService.readText(path: path)
+                editorPath = path
+                editorDirty = false
+                fileError = nil
+            } catch {
+                fileError = SSHConnector.describe(error)
+            }
+            return
+        }
         guard let sftp else { return }
         do {
             editorText = try await sftp.readText(path: path)
@@ -484,11 +717,22 @@ final class SSHSessionController: ObservableObject, Identifiable {
             editorDirty = false
             fileError = nil
         } catch {
-            fileError = Self.describe(error)
+            fileError = SSHConnector.describe(error)
         }
     }
 
     private func writeEditor(path: String) async {
+        if isLocal {
+            do {
+                try LocalFileService.writeText(path: path, text: editorText)
+                editorDirty = false
+                transferStatus = "已保存 \(RemotePath.fileName(of: path))"
+                await loadDirectory(currentDirectory)
+            } catch {
+                fileError = "保存失败：\(SSHConnector.describe(error))"
+            }
+            return
+        }
         guard let sftp else { return }
         do {
             try await sftp.writeText(path: path, text: editorText)
@@ -496,11 +740,22 @@ final class SSHSessionController: ObservableObject, Identifiable {
             transferStatus = "已写回 \(RemotePath.fileName(of: path))"
             await loadDirectory(currentDirectory)
         } catch {
-            fileError = "保存失败：\(Self.describe(error))"
+            fileError = "保存失败：\(SSHConnector.describe(error))"
         }
     }
 
     private func performUpload(_ localURL: URL) async {
+        if isLocal {
+            let destPath = RemotePath.join(currentDirectory, localURL.lastPathComponent)
+            do {
+                try LocalFileService.copyFile(from: localURL, to: destPath)
+                transferStatus = "已复制到当前目录：\(localURL.lastPathComponent)"
+                await loadDirectory(currentDirectory)
+            } catch {
+                fileError = "复制失败：\(SSHConnector.describe(error))"
+            }
+            return
+        }
         guard let sftp else { return }
         let accessed = localURL.startAccessingSecurityScopedResource()
         defer {
@@ -516,37 +771,34 @@ final class SSHSessionController: ObservableObject, Identifiable {
             await loadDirectory(currentDirectory)
         } catch {
             transferStatus = nil
-            fileError = "上传失败：\(Self.describe(error))"
+            fileError = "上传失败：\(SSHConnector.describe(error))"
         }
     }
 
     private func performDownload(item: RemoteFileItem, localURL: URL) async {
+        if isLocal {
+            do {
+                try LocalFileService.copyFile(from: URL(fileURLWithPath: item.path), to: localURL.path)
+                transferStatus = "已复制到 \(localURL.path)"
+            } catch {
+                fileError = "复制失败：\(SSHConnector.describe(error))"
+            }
+            return
+        }
         guard let sftp else { return }
+        let accessed = localURL.startAccessingSecurityScopedResource()
+        defer {
+            if accessed {
+                localURL.stopAccessingSecurityScopedResource()
+            }
+        }
         transferStatus = "正在下载 \(item.name)…"
         do {
             try await sftp.download(remotePath: item.path, localURL: localURL)
             transferStatus = "已下载到 \(localURL.path)"
         } catch {
             transferStatus = nil
-            fileError = "下载失败：\(Self.describe(error))"
-        }
-    }
-
-    private func validateSession() throws {
-        if session.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw SSHToolsError.invalidSession("请填写主机。")
-        }
-        if session.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw SSHToolsError.invalidSession("请填写用户名。")
-        }
-        if session.port <= 0 || session.port > 65535 {
-            throw SSHToolsError.invalidSession("端口无效。")
-        }
-        if session.authMethod.usesPrivateKey {
-            let path = session.privateKeyPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if path.isEmpty {
-                throw SSHToolsError.missingPrivateKey
-            }
+            fileError = "下载失败：\(SSHConnector.describe(error))"
         }
     }
 
@@ -588,51 +840,52 @@ final class SSHSessionController: ObservableObject, Identifiable {
     }
 
     private func persistSecrets(password: String?, passphrase: String?) {
+        var sessionChanged = false
+
         if session.authMethod.usesPassword {
-            if rememberPasswordChoice || session.rememberPassword, let password {
-                try? KeychainStore.save(password, sessionID: session.id, kind: .password)
-                session.rememberPassword = true
+            if rememberPasswordChoice || session.rememberPassword, let password, !password.isEmpty {
+                do {
+                    try KeychainStore.save(password, sessionID: session.id, kind: .password)
+                    if !session.rememberPassword {
+                        session.rememberPassword = true
+                        sessionChanged = true
+                    }
+                } catch {
+                    bannerMessage = error.localizedDescription
+                }
             } else if !session.rememberPassword {
                 KeychainStore.delete(sessionID: session.id, kind: .password)
             }
         } else {
             KeychainStore.delete(sessionID: session.id, kind: .password)
         }
+
         if session.authMethod.usesPrivateKey {
-            if rememberPassphraseChoice || session.rememberPassphrase, let passphrase {
-                try? KeychainStore.save(passphrase, sessionID: session.id, kind: .passphrase)
-                session.rememberPassphrase = true
+            if rememberPassphraseChoice || session.rememberPassphrase, let passphrase, !passphrase.isEmpty {
+                do {
+                    try KeychainStore.save(passphrase, sessionID: session.id, kind: .passphrase)
+                    if !session.rememberPassphrase {
+                        session.rememberPassphrase = true
+                        sessionChanged = true
+                    }
+                } catch {
+                    bannerMessage = error.localizedDescription
+                }
             } else if !session.rememberPassphrase {
                 KeychainStore.delete(sessionID: session.id, kind: .passphrase)
             }
         } else {
             KeychainStore.delete(sessionID: session.id, kind: .passphrase)
         }
+
+        if sessionChanged {
+            onSessionUpdated?(session)
+        }
     }
 
     private func askHostKey(_ decision: HostKeyDecision) async -> Bool {
-        switch decision {
-        case .trusted:
-            return true
-        case .unknown(let record):
-            hostKeyPrompt = HostKeyPrompt(
-                kind: .firstSeen,
-                host: record.host,
-                port: record.port,
-                fingerprint: record.fingerprintSHA256,
-                algorithm: record.openSSHPublicKey.split(separator: " ").first.map(String.init) ?? "",
-                previousFingerprint: nil
-            )
-        case .changed(let previous, let presented):
-            hostKeyPrompt = HostKeyPrompt(
-                kind: .changed,
-                host: presented.host,
-                port: presented.port,
-                fingerprint: presented.fingerprintSHA256,
-                algorithm: presented.openSSHPublicKey.split(separator: " ").first.map(String.init) ?? "",
-                previousFingerprint: previous.fingerprintSHA256
-            )
-        }
+        guard let prompt = SSHConnector.makePrompt(from: decision) else { return true }
+        hostKeyPrompt = prompt
         return await withCheckedContinuation { continuation in
             hostKeyContinuation = continuation
         }
@@ -644,58 +897,9 @@ final class SSHSessionController: ObservableObject, Identifiable {
             credentialContinuation = continuation
         }
     }
-
-    private static func needsHostKeyPrompt(_ decision: HostKeyDecision) -> Bool {
-        switch decision {
-        case .trusted:
-            return false
-        case .unknown, .changed:
-            return true
-        }
-    }
-
-    private func decisionError(_ decision: HostKeyDecision) -> SSHToolsError {
-        switch decision {
-        case .changed:
-            return .hostKeyChanged
-        default:
-            return .hostKeyRejected
-        }
-    }
-
-    nonisolated private static func makeAuthentication(
-        session: SSHSession,
-        password: String?,
-        passphrase: String?
-    ) throws -> SSHAuthenticationMethod {
-        try SSHAuthenticationFactory.make(
-            session: session,
-            password: password,
-            passphrase: passphrase
-        )
-    }
-
-    private static func describe(_ error: Error) -> String {
-        if let error = error as? SSHToolsError {
-            return error.localizedDescription
-        }
-        if error is InvalidHostKey {
-            return "主机指纹校验失败。"
-        }
-        return error.localizedDescription
-    }
 }
 
 /// 终端视图把远端输出喂进来。
 protocol TerminalSink: AnyObject {
     func feed(_ bytes: [UInt8])
-}
-
-/// Citadel 的认证闭包要求 Sendable。认证方法本身是引用类型，这里做显式装箱。
-private final class AuthenticationBox: @unchecked Sendable {
-    let method: SSHAuthenticationMethod
-
-    init(_ method: SSHAuthenticationMethod) {
-        self.method = method
-    }
 }

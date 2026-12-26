@@ -17,4 +17,23 @@ enum AppDirectories {
     static var knownHostsURL: URL {
         supportDirectory.appendingPathComponent("known_hosts.json")
     }
+
+    static var cloudSyncConfigURL: URL {
+        supportDirectory.appendingPathComponent("cloud_sync.json")
+    }
+
+    static var terminalPreferencesURL: URL {
+        supportDirectory.appendingPathComponent("terminal_preferences.json")
+    }
+
+    /// 从网盘恢复的私钥与证书文件目录，权限收紧为仅当前用户可读写。
+    static var syncedCertificatesDirectory: URL {
+        let directory = supportDirectory.appendingPathComponent("Certificates", isDirectory: true)
+        try? FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        return directory
+    }
 }

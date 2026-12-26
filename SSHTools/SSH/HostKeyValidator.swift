@@ -3,7 +3,7 @@ import NIOCore
 import NIOSSH
 
 /// 主机指纹校验结果。校验发生在握手阶段，必须同步给出信任或拒绝。
-enum HostKeyDecision {
+enum HostKeyDecision: Sendable {
     case trusted
     case unknown(KnownHostRecord)
     case changed(previous: KnownHostRecord, presented: KnownHostRecord)
@@ -15,7 +15,13 @@ final class HostKeyValidator: NIOSSHClientServerAuthenticationDelegate, @uncheck
     private let port: Int
     private let store: KnownHostStore
     private let lock = NSLock()
-    private(set) var lastDecision: HostKeyDecision?
+    private var _lastDecision: HostKeyDecision?
+
+    var lastDecision: HostKeyDecision? {
+        lock.lock()
+        defer { lock.unlock() }
+        return _lastDecision
+    }
 
     init(host: String, port: Int, store: KnownHostStore = .shared) {
         self.host = host
@@ -50,7 +56,7 @@ final class HostKeyValidator: NIOSSHClientServerAuthenticationDelegate, @uncheck
 
     private func remember(_ decision: HostKeyDecision) {
         lock.lock()
-        lastDecision = decision
+        _lastDecision = decision
         lock.unlock()
     }
 }

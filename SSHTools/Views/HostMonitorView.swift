@@ -19,7 +19,7 @@ struct HostMonitorView: View {
                 }
                 .disabled(!controller.isConnected)
                 Button {
-                    controller.showHostMonitor = false
+                    controller.setShowHostMonitor(false)
                 } label: {
                     Image(systemName: "sidebar.right")
                 }
@@ -62,9 +62,6 @@ struct HostMonitorView: View {
                     .padding(8)
                 Spacer()
             }
-        }
-        .onAppear {
-            controller.refreshHostMonitor()
         }
     }
 

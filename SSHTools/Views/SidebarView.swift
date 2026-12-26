@@ -6,6 +6,15 @@ struct SidebarView: View {
 
     var body: some View {
         List {
+            Section("本地") {
+                Button {
+                    model.openLocalTerminal()
+                } label: {
+                    Label("本地终端", systemImage: "apple.terminal")
+                }
+                .buttonStyle(.plain)
+            }
+
             Section("未分组") {
                 sessionRows(model.library.sessions(in: nil))
             }
@@ -31,6 +40,12 @@ struct SidebarView: View {
             HStack {
                 Button("快速连接") { model.openQuickConnect() }
                 Spacer()
+                Button {
+                    model.showCloudSyncSheet = true
+                } label: {
+                    Image(systemName: "externaldrive.badge.icloud")
+                }
+                .help("网盘备份与同步")
                 Button("新建分组") {
                     model.renamingGroup = nil
                     model.groupNameDraft = ""
