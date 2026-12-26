@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { CloudStatusPayload } from "../../electron/preload";
+import type { CloudStatusPayload } from "../../electron/preload";
 import {
   CloudSyncConfig,
   SessionLibrarySnapshot,

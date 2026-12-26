@@ -9,7 +9,7 @@ import {
   Terminal as TerminalIcon,
   X
 } from "lucide-react";
-import { CloudStatusPayload } from "../electron/preload";
+import type { CloudStatusPayload } from "../electron/preload";
 import {
   AuxiliaryPanel,
   BUILTIN_SNIPPETS,

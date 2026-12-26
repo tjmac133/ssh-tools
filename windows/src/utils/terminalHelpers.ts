@@ -3,7 +3,7 @@ import {
   HighlightRuleKind,
   RemoteFileItem,
   SessionGroup
-} from "../shared/types";
+} from "../../shared/types";
 
 const DANGER_RULES: Array<{ regex: RegExp; warning: string }> = [
   { regex: /\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(\/(\s|$)|\/\*|\*|\.|~)/i, warning: "高危操作：正在输入递归强制删除命令，请仔细确认目标路径！" },
