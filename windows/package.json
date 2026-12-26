@@ -1,6 +1,7 @@
 {
   "name": "ssh-tools-windows",
   "version": "0.1.0",
+  "author": "SSH Tools Contributors",
   "license": "MIT",
   "description": "SSH Tools — Windows 桌面 SSH、SFTP 与本地终端客户端（与 macOS 版加密备份互通）",
   "main": "dist-electron/electron/main.js",
