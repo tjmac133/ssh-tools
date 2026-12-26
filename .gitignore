@@ -1,7 +1,10 @@
-# Xcode
+# Xcode / macOS
 DerivedData/
 /build/
 dist/
+macos/DerivedData/
+macos/build/
+macos/dist/
 *.xcuserstate
 *.xccheckout
 *.xcscmblueprint
@@ -15,8 +18,11 @@ xcuserdata/
 # Swift Package Manager
 .build/
 .swiftpm/
+macos/.build/
+macos/.swiftpm/
 Packages/
 Package.resolved
+macos/Package.resolved
 
 # macOS
 .DS_Store
