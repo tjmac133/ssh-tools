@@ -1,0 +1,304 @@
+import React, { useEffect, useRef } from "react";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import {
+  CommandSnippet,
+  TERMINAL_THEMES,
+  TerminalPreferencesSnapshot
+} from "../../shared/types";
+import {
+  detectDangerWarning,
+  matchInlineSuggestions,
+  OutputHighlighter
+} from "../utils/terminalHelpers";
+
+interface TerminalPaneProps {
+  tabId: string;
+  isActive: boolean;
+  preferences: TerminalPreferencesSnapshot;
+  allSnippets: CommandSnippet[];
+  onRegisterWriter: (tabId: string, fn: (text: string) => void) => void;
+  onDirectoryHint?: (dir: string) => void;
+  onTitleChange?: (title: string) => void;
+}
+
+export const TerminalPane: React.FC<TerminalPaneProps> = ({
+  tabId,
+  isActive,
+  preferences,
+  allSnippets,
+  onRegisterWriter,
+  onDirectoryHint,
+  onTitleChange
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const termRef = useRef<Terminal | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+  const highlighterRef = useRef(new OutputHighlighter());
+  const inputBufferRef = useRef("");
+  const prefsRef = useRef(preferences);
+  const snippetsRef = useRef(allSnippets);
+
+  const [warning, setWarning] = React.useState<string | null>(null);
+  const [suggestions, setSuggestions] = React.useState<CommandSnippet[]>([]);
+
+  prefsRef.current = preferences;
+  snippetsRef.current = allSnippets;
+
+  const refreshAdvisories = () => {
+    const buf = inputBufferRef.current;
+    setWarning(prefsRef.current.dangerousCommandWarningEnabled ? detectDangerWarning(buf) : null);
+    setSuggestions(matchInlineSuggestions(buf, snippetsRef.current));
+  };
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const theme = TERMINAL_THEMES.find((t) => t.id === preferences.selectedThemeID) ?? TERMINAL_THEMES[0];
+    const term = new Terminal({
+      cursorBlink: true,
+      fontSize: preferences.fontSize,
+      fontFamily: '"Cascadia Code", "Consolas", "JetBrains Mono", monospace',
+      theme: {
+        background: theme.background,
+        foreground: theme.foreground,
+        cursor: theme.cursor,
+        selectionBackground: theme.selectionBackground,
+        black: theme.ansi[0],
+        red: theme.ansi[1],
+        green: theme.ansi[2],
+        yellow: theme.ansi[3],
+        blue: theme.ansi[4],
+        magenta: theme.ansi[5],
+        cyan: theme.ansi[6],
+        white: theme.ansi[7],
+        brightBlack: theme.ansi[8],
+        brightRed: theme.ansi[9],
+        brightGreen: theme.ansi[10],
+        brightYellow: theme.ansi[11],
+        brightBlue: theme.ansi[12],
+        brightMagenta: theme.ansi[13],
+        brightCyan: theme.ansi[14],
+        brightWhite: theme.ansi[15]
+      }
+    });
+
+    const fit = new FitAddon();
+    const links = new WebLinksAddon((_evt, uri) => {
+      window.sshTools.openExternal(uri);
+    });
+    term.loadAddon(fit);
+    term.loadAddon(links);
+    term.open(el);
+    fit.fit();
+
+    termRef.current = term;
+    fitRef.current = fit;
+
+    const sendToSession = (data: string) => {
+      window.sshTools.writeTerminal(tabId, data);
+    };
+
+    onRegisterWriter(tabId, (text: string) => {
+      if (text.endsWith("\r") || text.endsWith("\n")) {
+        inputBufferRef.current = "";
+      } else {
+        inputBufferRef.current = text;
+      }
+      refreshAdvisories();
+      sendToSession(text);
+      term.focus();
+    });
+
+    term.onData((data) => {
+      if (!data.startsWith("\x1b")) {
+        for (const ch of data) {
+          const code = ch.charCodeAt(0);
+          if (code === 13 || code === 10 || code === 3 || code === 21 || code === 4) {
+            inputBufferRef.current = "";
+          } else if (code === 127 || code === 8) {
+            inputBufferRef.current = inputBufferRef.current.slice(0, -1);
+          } else if (code >= 32 && code < 127 && inputBufferRef.current.length < 256) {
+            inputBufferRef.current += ch;
+          }
+        }
+        refreshAdvisories();
+      }
+      sendToSession(data);
+    });
+
+    term.onTitleChange((title) => {
+      if (title) onTitleChange?.(title);
+    });
+
+    // 监听 OSC 7 目录上报
+    term.parser.registerOscHandler(7, (data) => {
+      try {
+        if (data.startsWith("file://")) {
+          const u = new URL(data);
+          onDirectoryHint?.(decodeURIComponent(u.pathname));
+        } else if (data.startsWith("/")) {
+          onDirectoryHint?.(data);
+        }
+      } catch {
+        // ignore invalid OSC 7
+      }
+      return true;
+    });
+
+    const unsubData = window.sshTools.onSessionData(({ tabId: incomingId, data }) => {
+      if (incomingId !== tabId) return;
+      const out = highlighterRef.current.process(
+        data,
+        prefsRef.current.highlightingEnabled,
+        prefsRef.current.enabledHighlightKinds
+      );
+      term.write(out);
+    });
+
+    const resizeObserver = new ResizeObserver(() => {
+      try {
+        fit.fit();
+        if (term.cols > 0 && term.rows > 0) {
+          window.sshTools.resizeTerminal(tabId, term.cols, term.rows);
+        }
+      } catch {
+        // ignore resize errors when hidden
+      }
+    });
+    resizeObserver.observe(el);
+
+    return () => {
+      unsubData();
+      resizeObserver.disconnect();
+      term.dispose();
+    };
+  }, [tabId]);
+
+  // 主题与字号实时生效
+  useEffect(() => {
+    const term = termRef.current;
+    const fit = fitRef.current;
+    if (!term) return;
+    const theme = TERMINAL_THEMES.find((t) => t.id === preferences.selectedThemeID) ?? TERMINAL_THEMES[0];
+    term.options.fontSize = preferences.fontSize;
+    term.options.theme = {
+      background: theme.background,
+      foreground: theme.foreground,
+      cursor: theme.cursor,
+      selectionBackground: theme.selectionBackground,
+      black: theme.ansi[0],
+      red: theme.ansi[1],
+      green: theme.ansi[2],
+      yellow: theme.ansi[3],
+      blue: theme.ansi[4],
+      magenta: theme.ansi[5],
+      cyan: theme.ansi[6],
+      white: theme.ansi[7],
+      brightBlack: theme.ansi[8],
+      brightRed: theme.ansi[9],
+      brightGreen: theme.ansi[10],
+      brightYellow: theme.ansi[11],
+      brightBlue: theme.ansi[12],
+      brightMagenta: theme.ansi[13],
+      brightCyan: theme.ansi[14],
+      brightWhite: theme.ansi[15]
+    };
+    if (isActive && fit) {
+      setTimeout(() => {
+        try {
+          fit.fit();
+          window.sshTools.resizeTerminal(tabId, term.cols, term.rows);
+        } catch {
+          // ignore
+        }
+      }, 20);
+    }
+  }, [preferences.selectedThemeID, preferences.fontSize, isActive, tabId]);
+
+  const applySuggestion = (snippet: CommandSnippet) => {
+    const cur = inputBufferRef.current;
+    if (snippet.command.toLowerCase().startsWith(cur.toLowerCase())) {
+      const suffix = snippet.command.slice(cur.length);
+      window.sshTools.writeTerminal(tabId, suffix);
+    } else {
+      window.sshTools.writeTerminal(tabId, `\x15${snippet.command}`);
+    }
+    inputBufferRef.current = snippet.command;
+    refreshAdvisories();
+    termRef.current?.focus();
+  };
+
+  return (
+    <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", position: "relative" }}>
+      {warning && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "6px 12px",
+            background: "rgba(239, 68, 68, 0.9)",
+            color: "#fff",
+            fontSize: 12,
+            fontWeight: 500
+          }}
+        >
+          <span>⚠ {warning}</span>
+          <button className="ghost" style={{ color: "#fff", padding: "2px 6px" }} onClick={() => setWarning(null)}>
+            ✕
+          </button>
+        </div>
+      )}
+
+      {suggestions.length > 0 && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            padding: "5px 10px",
+            background: "rgba(255,255,255,0.05)",
+            borderBottom: "1px solid var(--border)",
+            overflowX: "auto"
+          }}
+        >
+          <span style={{ fontSize: 11, color: "var(--text-secondary)", flexShrink: 0 }}>命令提醒：</span>
+          {suggestions.map((s) => (
+            <button
+              key={s.id}
+              className="ghost"
+              style={{
+                background: "rgba(59, 130, 246, 0.14)",
+                borderRadius: 999,
+                padding: "2px 9px",
+                fontSize: 11,
+                flexShrink: 0
+              }}
+              onClick={() => applySuggestion(s)}
+              title={`点击补全：${s.command}`}
+            >
+              <span>{s.title}</span>
+              <span className="mono" style={{ color: "var(--text-secondary)" }}>
+                {s.command}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div
+        ref={containerRef}
+        style={{
+          flex: 1,
+          minHeight: 0,
+          width: "100%",
+          padding: 4,
+          background: (TERMINAL_THEMES.find((t) => t.id === preferences.selectedThemeID) ?? TERMINAL_THEMES[0]).background
+        }}
+      />
+    </div>
+  );
+};

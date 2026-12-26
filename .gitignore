@@ -1,6 +1,6 @@
 # Xcode
 DerivedData/
-build/
+/build/
 dist/
 *.xcuserstate
 *.xccheckout
@@ -20,3 +20,9 @@ Package.resolved
 
 # macOS
 .DS_Store
+
+# Windows (Electron)
+windows/node_modules/
+windows/dist/
+windows/dist-electron/
+windows/release/

@@ -1,0 +1,555 @@
+import crypto from "crypto";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { Client, ClientChannel, SFTPWrapper } from "ssh2";
+import * as pty from "node-pty";
+import {
+  HostKeyPrompt,
+  HostMonitorSnapshot,
+  KnownHostRecord,
+  RemoteFileItem,
+  SSHSession
+} from "../../shared/types";
+import { SecretStore } from "./secretStore";
+import { AppStorage } from "./storage";
+
+interface LiveSession {
+  tabId: string;
+  isLocal: boolean;
+  sshClient?: Client;
+  sshShell?: ClientChannel;
+  sftp?: SFTPWrapper;
+  localPty?: pty.IPty;
+  hostSession?: SSHSession;
+}
+
+export type SessionEventEmitter = (channel: string, payload: unknown) => void;
+
+const REMOTE_MONITOR_SCRIPT = `
+if [ "$(uname -s)" = "Darwin" ]; then
+  echo '##OS##'; uname -srm
+  echo '##UPTIME##'; uptime
+  echo '##LOAD##'; sysctl -n vm.loadavg
+  echo '##CPU##'; sysctl -n hw.ncpu
+  echo '##MEM##'; sysctl -n hw.memsize; vm_stat
+  echo '##DISK##'; df -hP /
+  echo '##NET##'; ifconfig
+else
+  echo '##OS##'; uname -srm
+  echo '##UPTIME##'; (uptime -p 2>/dev/null || uptime)
+  echo '##LOAD##'; cat /proc/loadavg 2>/dev/null || true
+  echo '##CPU##'; (nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo)
+  echo '##MEM##'; (free -m 2>/dev/null || awk '/MemTotal|MemAvailable/ {print}' /proc/meminfo)
+  echo '##DISK##'; df -hP / 2>/dev/null
+  echo '##NET##'; (ip -br addr 2>/dev/null || ifconfig 2>/dev/null || true)
+fi
+`;
+
+function expandHome(rawPath: string): string {
+  if (rawPath === "~") return os.homedir();
+  if (rawPath.startsWith("~/") || rawPath.startsWith("~\\")) {
+    return path.join(os.homedir(), rawPath.slice(2));
+  }
+  return rawPath;
+}
+
+function parseMonitorOutput(output: string): HostMonitorSnapshot {
+  const sections: Record<string, string> = {};
+  let current: string | null = null;
+  let lines: string[] = [];
+  for (const line of output.split(/\r?\n/)) {
+    if (line.startsWith("##") && line.endsWith("##") && line.length > 4) {
+      if (current) sections[current] = lines.join("\n").trim();
+      current = line.slice(2, -2);
+      lines = [];
+    } else if (current) {
+      lines.push(line);
+    }
+  }
+  if (current) sections[current] = lines.join("\n").trim();
+  return {
+    collectedAt: new Date().toISOString(),
+    osText: sections.OS || "—",
+    uptimeText: sections.UPTIME || "—",
+    loadText: sections.LOAD || "—",
+    cpuText: sections.CPU ? `逻辑核心 ${sections.CPU}` : "—",
+    memoryText: sections.MEM || "—",
+    diskText: sections.DISK || "—",
+    networkText: sections.NET || "—"
+  };
+}
+
+export class SessionManager {
+  private sessions = new Map<string, LiveSession>();
+  private hostKeyWaiters = new Map<string, (accepted: boolean) => void>();
+
+  constructor(
+    private readonly storage: AppStorage,
+    private readonly secrets: SecretStore,
+    private readonly emit: SessionEventEmitter
+  ) {}
+
+  resolveHostKey(requestId: string, accepted: boolean): void {
+    const waiter = this.hostKeyWaiters.get(requestId);
+    if (waiter) {
+      this.hostKeyWaiters.delete(requestId);
+      waiter(accepted);
+    }
+  }
+
+  async connectLocal(tabId: string, workingDirectory?: string, cols = 100, rows = 28): Promise<{ shell: string; cwd: string }> {
+    this.disconnect(tabId);
+    const isWin = process.platform === "win32";
+    const shell = isWin
+      ? (fs.existsSync("C:\\Program Files\\PowerShell\\7\\pwsh.exe") ? "pwsh.exe" : "powershell.exe")
+      : (process.env.SHELL || "/bin/zsh");
+    const cwd = workingDirectory && fs.existsSync(workingDirectory) ? workingDirectory : os.homedir();
+
+    const term = pty.spawn(shell, [], {
+      name: "xterm-256color",
+      cols: Math.max(cols, 20),
+      rows: Math.max(rows, 8),
+      cwd,
+      env: {
+        ...process.env,
+        TERM: "xterm-256color",
+        COLORTERM: "truecolor"
+      } as Record<string, string>
+    });
+
+    const live: LiveSession = { tabId, isLocal: true, localPty: term };
+    this.sessions.set(tabId, live);
+
+    term.onData((data) => {
+      this.emit("session:data", { tabId, data });
+    });
+
+    term.onExit(({ exitCode }) => {
+      if (this.sessions.get(tabId) === live) {
+        this.sessions.delete(tabId);
+        this.emit("session:state", {
+          tabId,
+          state: "disconnected",
+          reason: `本地终端已退出（退出码 ${exitCode}）。`
+        });
+      }
+    });
+
+    this.emit("session:state", { tabId, state: "connected", cwd });
+    return { shell, cwd };
+  }
+
+  async connectSSH(params: {
+    tabId: string;
+    session: SSHSession;
+    password?: string | null;
+    passphrase?: string | null;
+    cols?: number;
+    rows?: number;
+  }): Promise<{ cwd: string }> {
+    const { tabId, session, cols = 100, rows = 28 } = params;
+    this.disconnect(tabId);
+
+    const effectivePassword =
+      params.password ||
+      (session.rememberPassword ? this.secrets.loadSessionSecret(session.id, "password") : null);
+    const effectivePassphrase =
+      params.passphrase ||
+      (session.rememberPassphrase ? this.secrets.loadSessionSecret(session.id, "passphrase") : null);
+
+    const client = await this.dialSSH(tabId, session, effectivePassword, effectivePassphrase);
+
+    // 打开 SFTP
+    const sftp = await new Promise<SFTPWrapper>((resolve, reject) => {
+      client.sftp((err, wrapper) => {
+        if (err) reject(err);
+        else resolve(wrapper);
+      });
+    });
+
+    const cwd = await new Promise<string>((resolve) => {
+      sftp.realpath(".", (err, absPath) => resolve(err || !absPath ? "." : absPath));
+    });
+
+    // 打开 PTY Shell
+    const shell = await new Promise<ClientChannel>((resolve, reject) => {
+      client.shell(
+        { term: "xterm-256color", cols: Math.max(cols, 20), rows: Math.max(rows, 8) },
+        (err, stream) => {
+          if (err) reject(err);
+          else resolve(stream);
+        }
+      );
+    });
+
+    const live: LiveSession = {
+      tabId,
+      isLocal: false,
+      sshClient: client,
+      sshShell: shell,
+      sftp,
+      hostSession: session
+    };
+    this.sessions.set(tabId, live);
+
+    shell.on("data", (chunk: Buffer) => {
+      this.emit("session:data", { tabId, data: chunk.toString("utf8") });
+    });
+    shell.stderr?.on("data", (chunk: Buffer) => {
+      this.emit("session:data", { tabId, data: chunk.toString("utf8") });
+    });
+    shell.on("close", () => {
+      if (this.sessions.get(tabId) === live) {
+        this.disconnect(tabId);
+        this.emit("session:state", {
+          tabId,
+          state: "disconnected",
+          reason: "与远端的连接已断开。"
+        });
+      }
+    });
+    client.on("close", () => {
+      if (this.sessions.get(tabId) === live) {
+        this.sessions.delete(tabId);
+        this.emit("session:state", {
+          tabId,
+          state: "disconnected",
+          reason: "与远端的连接已断开。"
+        });
+      }
+    });
+
+    this.emit("session:state", { tabId, state: "connected", cwd });
+    return { cwd };
+  }
+
+  async testConnection(params: {
+    session: SSHSession;
+    password?: string | null;
+    passphrase?: string | null;
+  }): Promise<string> {
+    const { session } = params;
+    const effectivePassword =
+      params.password ||
+      (session.rememberPassword ? this.secrets.loadSessionSecret(session.id, "password") : null);
+    const effectivePassphrase =
+      params.passphrase ||
+      (session.rememberPassphrase ? this.secrets.loadSessionSecret(session.id, "passphrase") : null);
+
+    const client = await this.dialSSH("probe", session, effectivePassword, effectivePassphrase);
+    try {
+      const banner = await this.execSSH(client, "/bin/sh -c 'uname -srm'").catch(() => "");
+      return banner.trim() ? `连接成功：${banner.trim()}` : "连接成功，认证已通过。";
+    } finally {
+      client.end();
+    }
+  }
+
+  write(tabId: string, data: string): void {
+    const live = this.sessions.get(tabId);
+    if (!live) return;
+    if (live.localPty) live.localPty.write(data);
+    else if (live.sshShell) live.sshShell.write(data);
+  }
+
+  resize(tabId: string, cols: number, rows: number): void {
+    const live = this.sessions.get(tabId);
+    if (!live) return;
+    const c = Math.max(cols, 20);
+    const r = Math.max(rows, 8);
+    if (live.localPty) live.localPty.resize(c, r);
+    else if (live.sshShell) live.sshShell.setWindow(r, c, 0, 0);
+  }
+
+  disconnect(tabId: string): void {
+    const live = this.sessions.get(tabId);
+    if (!live) return;
+    this.sessions.delete(tabId);
+    try { live.localPty?.kill(); } catch { /* ignore */ }
+    try { live.sshShell?.close(); } catch { /* ignore */ }
+    try { live.sftp?.end(); } catch { /* ignore */ }
+    try { live.sshClient?.end(); } catch { /* ignore */ }
+  }
+
+  disconnectAll(): void {
+    for (const id of Array.from(this.sessions.keys())) {
+      this.disconnect(id);
+    }
+  }
+
+  async listDirectory(tabId: string, targetPath: string): Promise<{ resolvedPath: string; items: RemoteFileItem[] }> {
+    const live = this.sessions.get(tabId);
+    if (!live) throw new Error("当前会话尚未连接。");
+
+    if (live.isLocal) {
+      const resolved = path.resolve(expandHome(targetPath || os.homedir()));
+      const entries = fs.readdirSync(resolved, { withFileTypes: true });
+      const items: RemoteFileItem[] = [];
+      for (const entry of entries) {
+        const full = path.join(resolved, entry.name);
+        let stat: fs.Stats | null = null;
+        try { stat = fs.statSync(full); } catch { /* ignore */ }
+        const isDir = entry.isDirectory() || Boolean(stat?.isDirectory());
+        items.push({
+          id: full,
+          name: entry.name,
+          path: full,
+          isDirectory: isDir,
+          size: isDir ? null : (stat?.size ?? null),
+          permissions: stat?.mode ?? null,
+          modifiedAt: stat?.mtime ? stat.mtime.toISOString() : null
+        });
+      }
+      return { resolvedPath: resolved, items: this.sortItems(items) };
+    }
+
+    const sftp = live.sftp!;
+    const resolved = await new Promise<string>((resolve, reject) => {
+      sftp.realpath(targetPath || ".", (err, abs) => {
+        if (err) reject(err);
+        else resolve(abs);
+      });
+    });
+    const list = await new Promise<any[]>((resolve, reject) => {
+      sftp.readdir(resolved, (err, entries) => {
+        if (err) reject(err);
+        else resolve(entries);
+      });
+    });
+
+    const items: RemoteFileItem[] = [];
+    for (const entry of list) {
+      if (entry.filename === "." || entry.filename === "..") continue;
+      const fullPath = resolved === "/" ? `/${entry.filename}` : `${resolved}/${entry.filename}`;
+      let isDir = entry.longname?.startsWith("d") || ((entry.attrs?.mode ?? 0) & 0o170000) === 0o040000;
+      if (!isDir && (entry.longname?.startsWith("l") || ((entry.attrs?.mode ?? 0) & 0o170000) === 0o120000)) {
+        isDir = await new Promise<boolean>((res) => {
+          sftp.stat(fullPath, (e, st) => res(!e && Boolean(st?.isDirectory())));
+        });
+      }
+      items.push({
+        id: fullPath,
+        name: entry.filename,
+        path: fullPath,
+        isDirectory: isDir,
+        size: isDir ? null : (entry.attrs?.size ?? null),
+        permissions: entry.attrs?.mode ?? null,
+        modifiedAt: entry.attrs?.mtime ? new Date(entry.attrs.mtime * 1000).toISOString() : null
+      });
+    }
+    return { resolvedPath: resolved, items: this.sortItems(items) };
+  }
+
+  async readTextFile(tabId: string, filePath: string, maxBytes = 1_500_000): Promise<string> {
+    const live = this.sessions.get(tabId);
+    if (!live) throw new Error("当前会话尚未连接。");
+    let raw: Buffer;
+
+    if (live.isLocal) {
+      const stat = fs.statSync(filePath);
+      if (stat.size > maxBytes) throw new Error(`文件超过 ${maxBytes} 字节，无法在内置编辑器打开。`);
+      raw = fs.readFileSync(filePath);
+    } else {
+      const sftp = live.sftp!;
+      const stat = await new Promise<any>((resolve, reject) => {
+        sftp.stat(filePath, (e, st) => (e ? reject(e) : resolve(st)));
+      });
+      if (stat.size > maxBytes) throw new Error(`文件超过 ${maxBytes} 字节，无法在内置编辑器打开。`);
+      raw = await new Promise<Buffer>((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        const rs = sftp.createReadStream(filePath);
+        rs.on("data", (c: Buffer) => chunks.push(c));
+        rs.on("error", reject);
+        rs.on("end", () => resolve(Buffer.concat(chunks)));
+      });
+    }
+
+    if (raw.includes(0)) throw new Error("这个文件看起来不是文本文件，无法在编辑器中打开。");
+    return raw.toString("utf8");
+  }
+
+  async writeTextFile(tabId: string, filePath: string, text: string): Promise<void> {
+    const live = this.sessions.get(tabId);
+    if (!live) throw new Error("当前会话尚未连接。");
+    const data = Buffer.from(text, "utf8");
+    if (live.isLocal) {
+      fs.writeFileSync(filePath, data);
+      return;
+    }
+    const sftp = live.sftp!;
+    await new Promise<void>((resolve, reject) => {
+      const ws = sftp.createWriteStream(filePath);
+      ws.on("error", reject);
+      ws.on("close", () => resolve());
+      ws.end(data);
+    });
+  }
+
+  async uploadFile(tabId: string, localPath: string, remoteDir: string): Promise<void> {
+    const live = this.sessions.get(tabId);
+    if (!live) throw new Error("当前会话尚未连接。");
+    const fileName = path.basename(localPath);
+    if (live.isLocal) {
+      fs.copyFileSync(localPath, path.join(remoteDir, fileName));
+      return;
+    }
+    const remotePath = remoteDir === "/" ? `/${fileName}` : `${remoteDir}/${fileName}`;
+    await new Promise<void>((resolve, reject) => {
+      live.sftp!.fastPut(localPath, remotePath, (err) => (err ? reject(err) : resolve()));
+    });
+  }
+
+  async downloadFile(tabId: string, remotePath: string, localPath: string): Promise<void> {
+    const live = this.sessions.get(tabId);
+    if (!live) throw new Error("当前会话尚未连接。");
+    if (live.isLocal) {
+      fs.copyFileSync(remotePath, localPath);
+      return;
+    }
+    await new Promise<void>((resolve, reject) => {
+      live.sftp!.fastGet(remotePath, localPath, (err) => (err ? reject(err) : resolve()));
+    });
+  }
+
+  async collectHostMonitor(tabId: string): Promise<HostMonitorSnapshot> {
+    const live = this.sessions.get(tabId);
+    if (!live) throw new Error("当前会话尚未连接。");
+
+    if (live.isLocal) {
+      const totalMem = (os.totalmem() / 1024 / 1024 / 1024).toFixed(1);
+      const freeMem = (os.freemem() / 1024 / 1024 / 1024).toFixed(1);
+      const usedMem = ((os.totalmem() - os.freemem()) / 1024 / 1024 / 1024).toFixed(1);
+      const netLines: string[] = [];
+      for (const [name, addrs] of Object.entries(os.networkInterfaces())) {
+        const ipv4 = (addrs || []).filter((a) => a.family === "IPv4" && !a.internal).map((a) => a.address);
+        if (ipv4.length) netLines.push(`${name}: ${ipv4.join(", ")}`);
+      }
+      const hours = Math.floor(os.uptime() / 3600);
+      const mins = Math.floor((os.uptime() % 3600) / 60);
+      return {
+        collectedAt: new Date().toISOString(),
+        osText: `${os.type()} ${os.release()} (${os.arch()})`,
+        uptimeText: `已运行 ${hours} 小时 ${mins} 分钟`,
+        loadText: os.loadavg().map((n) => n.toFixed(2)).join(" "),
+        cpuText: `逻辑核心 ${os.cpus().length} (${os.cpus()[0]?.model ?? ""})`,
+        memoryText: `已用 ${usedMem} GB / 共 ${totalMem} GB（可用 ${freeMem} GB）`,
+        diskText: `用户目录：${os.homedir()}`,
+        networkText: netLines.join("\n") || "—"
+      };
+    }
+
+    const escaped = REMOTE_MONITOR_SCRIPT.replace(/'/g, "'\\''");
+    const out = await this.execSSH(live.sshClient!, `/bin/sh -c '${escaped}'`);
+    return parseMonitorOutput(out);
+  }
+
+  private execSSH(client: Client, command: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      client.exec(command, (err, stream) => {
+        if (err) return reject(err);
+        let output = "";
+        stream.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
+        stream.stderr?.on("data", () => { /* ignore stderr */ });
+        stream.on("close", () => resolve(output));
+      });
+    });
+  }
+
+  private sortItems(items: RemoteFileItem[]): RemoteFileItem[] {
+    return items.sort((a, b) => {
+      if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
+      return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+    });
+  }
+
+  private dialSSH(
+    tabId: string,
+    session: SSHSession,
+    password: string | null,
+    passphrase: string | null
+  ): Promise<Client> {
+    return new Promise((resolve, reject) => {
+      const client = new Client();
+      const config: any = {
+        host: session.host.trim(),
+        port: session.port || 22,
+        username: session.username.trim(),
+        readyTimeout: 20_000,
+        keepaliveInterval: 15_000,
+        hostVerifier: (keyBuffer: Buffer, verify: (valid: boolean) => void) => {
+          this.verifyHostKey(tabId, session.host.trim(), session.port || 22, keyBuffer)
+            .then((ok) => verify(ok))
+            .catch(() => verify(false));
+        }
+      };
+
+      if (session.authMethod === "password") {
+        config.password = password ?? "";
+      } else if (session.authMethod === "privateKey") {
+        const keyPath = expandHome(session.privateKeyPath?.trim() || "");
+        if (!keyPath || !fs.existsSync(keyPath)) {
+          return reject(new Error("私钥文件不存在，请检查路径。"));
+        }
+        config.privateKey = fs.readFileSync(keyPath);
+        if (passphrase) config.passphrase = passphrase;
+      } else {
+        const keyPath = expandHome(session.privateKeyPath?.trim() || "");
+        if (!keyPath || !fs.existsSync(keyPath)) {
+          return reject(new Error("私钥文件不存在，请检查路径。"));
+        }
+        config.privateKey = fs.readFileSync(keyPath);
+        if (passphrase) config.passphrase = passphrase;
+        config.password = password ?? "";
+      }
+
+      client.on("ready", () => resolve(client));
+      client.on("error", (err) => reject(err));
+      client.connect(config);
+    });
+  }
+
+  private async verifyHostKey(tabId: string, host: string, port: number, keyBuffer: Buffer): Promise<boolean> {
+    const hash = crypto.createHash("sha256").update(keyBuffer).digest("base64").replace(/=+$/, "");
+    const fingerprint = `SHA256:${hash}`;
+    const openSSHKey = `ssh-key ${keyBuffer.toString("base64")}`;
+
+    const known = this.storage.loadKnownHosts();
+    const id = `${host.toLowerCase()}:${port}`;
+    const existing = known.find((r) => `${r.host.toLowerCase()}:${r.port}` === id);
+
+    if (existing && existing.fingerprintSHA256 === fingerprint) {
+      return true;
+    }
+
+    const requestId = crypto.randomUUID();
+    const prompt: HostKeyPrompt = {
+      requestId,
+      kind: existing ? "changed" : "firstSeen",
+      host,
+      port,
+      fingerprint,
+      algorithm: "SSH Host Key",
+      previousFingerprint: existing?.fingerprintSHA256 ?? null
+    };
+
+    const accepted = await new Promise<boolean>((resolve) => {
+      this.hostKeyWaiters.set(requestId, resolve);
+      this.emit("session:hostKeyPrompt", { tabId, prompt });
+    });
+
+    if (accepted) {
+      const updated = known.filter((r) => `${r.host.toLowerCase()}:${r.port}` !== id);
+      const record: KnownHostRecord = {
+        host,
+        port,
+        openSSHPublicKey: openSSHKey,
+        fingerprintSHA256: fingerprint,
+        trustedAt: new Date().toISOString()
+      };
+      updated.push(record);
+      this.storage.saveKnownHosts(updated);
+    }
+    return accepted;
+  }
+}
