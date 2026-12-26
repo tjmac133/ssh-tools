@@ -43,18 +43,56 @@ codesign --force --deep --sign - \
   --entitlements "$ROOT/SSHTools/SSHTools.entitlements" \
   "$APP_BUNDLE"
 
-# 打包为可分发 DMG（包含 Applications 快捷方式）
+# 打包为可分发 DMG（包含 Applications 快捷方式、自定义卷宗图标及 DMG 文件图标）
 STAGE_DIR="$(mktemp -d)"
-trap 'rm -rf "$STAGE_DIR"' EXIT
+MOUNT_DIR="$(mktemp -d)"
+RW_DMG="$(mktemp -u /tmp/SSHTools-rw.XXXXXX.dmg)"
+cleanup() {
+  if mount | grep -q "on $MOUNT_DIR "; then
+    hdiutil detach "$MOUNT_DIR" -force >/dev/null 2>&1 || true
+  fi
+  rm -rf "$STAGE_DIR" "$MOUNT_DIR" "$RW_DMG"
+}
+trap cleanup EXIT
+
 cp -R "$APP_BUNDLE" "$STAGE_DIR/"
 ln -s /Applications "$STAGE_DIR/Applications"
+if [[ -f "$ROOT/SSHTools/AppIcon.icns" ]]; then
+  cp "$ROOT/SSHTools/AppIcon.icns" "$STAGE_DIR/.VolumeIcon.icns"
+fi
 
 hdiutil create \
   -volname "SSH Tools" \
   -srcfolder "$STAGE_DIR" \
   -ov \
+  -format UDRW \
+  "$RW_DMG"
+
+if [[ -f "$ROOT/SSHTools/AppIcon.icns" ]] && command -v SetFile >/dev/null 2>&1; then
+  hdiutil attach -readwrite -noverify -noautoopen -mountpoint "$MOUNT_DIR" "$RW_DMG" >/dev/null
+  SetFile -c icnC "$MOUNT_DIR/.VolumeIcon.icns" || true
+  SetFile -a C "$MOUNT_DIR" || true
+  hdiutil detach "$MOUNT_DIR" >/dev/null
+fi
+
+hdiutil convert \
+  "$RW_DMG" \
   -format UDZO \
-  "$DMG_PATH"
+  -o "$DMG_PATH"
+
+# 给 .dmg 安装包文件本身也设置自定义图标（Finder 中直接显示）
+if [[ -f "$ROOT/SSHTools/AppIcon.icns" ]]; then
+  swift - "$ROOT/SSHTools/AppIcon.icns" "$DMG_PATH" <<'EOF'
+import AppKit
+import Foundation
+
+let args = CommandLine.arguments
+guard args.count >= 3, let icon = NSImage(contentsOfFile: args[1]) else {
+    exit(0)
+}
+_ = NSWorkspace.shared.setIcon(icon, forFile: args[2], options: [])
+EOF
+fi
 
 echo "打包完成："
 echo "  App: $APP_BUNDLE"
