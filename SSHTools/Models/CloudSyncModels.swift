@@ -46,6 +46,9 @@ struct CloudSyncConfig: Codable, Equatable, Sendable {
     var webDAVRemoteDirectory: String = "/SSHTools"
     var includeKnownHosts: Bool = true
     var includeCertificateFiles: Bool = true
+    var includeCredentials: Bool = true
+    var includeTerminalPreferences: Bool = true
+    var autoBackupEnabled: Bool = true
     var extraCertificatePaths: [String] = []
     var lastBackupAt: Date?
     var lastRestoreAt: Date?
@@ -66,6 +69,13 @@ struct CloudCertificateItem: Codable, Identifiable, Equatable, Sendable {
     var content: Data
 }
 
+/// 打包进加密备份的主机凭据（仅存在于主密码加密后的密文中，恢复后写回新机 Keychain）。
+struct CloudSessionCredential: Codable, Equatable, Sendable {
+    var sessionID: UUID
+    var password: String?
+    var passphrase: String?
+}
+
 /// 加密前的备份包明文结构。
 struct CloudBackupBundle: Codable, Sendable {
     var version: Int
@@ -75,15 +85,26 @@ struct CloudBackupBundle: Codable, Sendable {
     var certificates: [CloudCertificateItem]
     /// 会话 ID -> 对应证书在 `certificates` 中的 `storedFileName`。
     var sessionCertificateMap: [String: String]
+    /// 可选：随主机一并加密备份的 Keychain 密码与私钥口令。
+    var credentials: [CloudSessionCredential]?
+    /// 可选：控制台主题、字号、高亮规则、自定义命令与大模型配置。
+    var terminalPreferences: TerminalPreferencesSnapshot?
+    /// 可选：大模型 API Key（随备份加密，恢复后写回新机 Keychain）。
+    var llmAPIKey: String?
 }
 
-/// 上传到网盘的 AES-256-GCM 加密信封。
+/// 上传到网盘的 AES-256-GCM 加密信封（v2 支持主密码与恢复密钥双密钥解锁，兼容 v1）。
 struct CloudEncryptedEnvelope: Codable, Sendable {
     var version: Int
     var algorithm: String
     var iterations: Int
     var salt: Data
     var ciphertext: Data
+    /// v2：使用主密码派生密钥包裹的 256-bit 数据密钥（DEK）。
+    var wrappedDEK: Data?
+    /// v2：使用恢复密钥派生密钥包裹的同一份数据密钥（DEK）及其独立盐值。
+    var recoverySalt: Data?
+    var recoveryWrappedDEK: Data?
 }
 
 /// 网盘同步统一错误文案。

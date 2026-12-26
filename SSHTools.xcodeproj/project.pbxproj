@@ -30,19 +30,20 @@
 		A1B2C3D4E5F60718293A0215 /* SequentialAuthentication.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0115 /* SequentialAuthentication.swift */; };
 		A1B2C3D4E5F60718293A0216 /* AppDirectories.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0116 /* AppDirectories.swift */; };
 		A1B2C3D4E5F60718293A0217 /* RemotePath.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0117 /* RemotePath.swift */; };
-		A1B2C3D4E5F60718293A0218 /* CommandSafetyAdvisor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0118 /* CommandSafetyAdvisor.swift */; };
-		A1B2C3D4E5F60718293A0219 /* TerminalOutputHighlighter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0119 /* TerminalOutputHighlighter.swift */; };
-		A1B2C3D4E5F60718293A021A /* TerminalPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A011A /* TerminalPreferences.swift */; };
-		A1B2C3D4E5F60718293A021B /* CloudSyncView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A011B /* CloudSyncView.swift */; };
-		A1B2C3D4E5F60718293A021C /* CommandAssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A011C /* CommandAssistantView.swift */; };
-		A1B2C3D4E5F60718293A021D /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A011D /* ContentView.swift */; };
-		A1B2C3D4E5F60718293A021E /* FileBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A011E /* FileBrowserView.swift */; };
-		A1B2C3D4E5F60718293A021F /* HostMonitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A011F /* HostMonitorView.swift */; };
-		A1B2C3D4E5F60718293A0220 /* RemoteEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0120 /* RemoteEditorView.swift */; };
-		A1B2C3D4E5F60718293A0221 /* SessionEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0121 /* SessionEditorView.swift */; };
-		A1B2C3D4E5F60718293A0222 /* SessionWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0122 /* SessionWorkspaceView.swift */; };
-		A1B2C3D4E5F60718293A0223 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0123 /* SidebarView.swift */; };
-		A1B2C3D4E5F60718293A0224 /* TerminalHostView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0124 /* TerminalHostView.swift */; };
+		A1B2C3D4E5F60718293A0218 /* AICommandAssistantService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0118 /* AICommandAssistantService.swift */; };
+		A1B2C3D4E5F60718293A0219 /* CommandSafetyAdvisor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0119 /* CommandSafetyAdvisor.swift */; };
+		A1B2C3D4E5F60718293A021A /* TerminalOutputHighlighter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A011A /* TerminalOutputHighlighter.swift */; };
+		A1B2C3D4E5F60718293A021B /* TerminalPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A011B /* TerminalPreferences.swift */; };
+		A1B2C3D4E5F60718293A021C /* CloudSyncView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A011C /* CloudSyncView.swift */; };
+		A1B2C3D4E5F60718293A021D /* CommandAssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A011D /* CommandAssistantView.swift */; };
+		A1B2C3D4E5F60718293A021E /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A011E /* ContentView.swift */; };
+		A1B2C3D4E5F60718293A021F /* FileBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A011F /* FileBrowserView.swift */; };
+		A1B2C3D4E5F60718293A0220 /* HostMonitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0120 /* HostMonitorView.swift */; };
+		A1B2C3D4E5F60718293A0221 /* RemoteEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0121 /* RemoteEditorView.swift */; };
+		A1B2C3D4E5F60718293A0222 /* SessionEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0122 /* SessionEditorView.swift */; };
+		A1B2C3D4E5F60718293A0223 /* SessionWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0123 /* SessionWorkspaceView.swift */; };
+		A1B2C3D4E5F60718293A0224 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0124 /* SidebarView.swift */; };
+		A1B2C3D4E5F60718293A0225 /* TerminalHostView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0125 /* TerminalHostView.swift */; };
 		A1B2C3D4E5F60718293A0011 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A0010 /* Assets.xcassets */; };
 		A1B2C3D4E5F60718293A0027 /* Citadel in Frameworks */ = {isa = PBXBuildFile; productRef = A1B2C3D4E5F60718293A0025 /* Citadel */; };
 		A1B2C3D4E5F60718293A0028 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = A1B2C3D4E5F60718293A0026 /* SwiftTerm */; };
@@ -74,19 +75,20 @@
 		A1B2C3D4E5F60718293A0115 /* SequentialAuthentication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/SSH/SequentialAuthentication.swift; sourceTree = SOURCE_ROOT; };
 		A1B2C3D4E5F60718293A0116 /* AppDirectories.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Support/AppDirectories.swift; sourceTree = SOURCE_ROOT; };
 		A1B2C3D4E5F60718293A0117 /* RemotePath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Support/RemotePath.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0118 /* CommandSafetyAdvisor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Terminal/CommandSafetyAdvisor.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0119 /* TerminalOutputHighlighter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Terminal/TerminalOutputHighlighter.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A011A /* TerminalPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Terminal/TerminalPreferences.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A011B /* CloudSyncView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/CloudSyncView.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A011C /* CommandAssistantView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/CommandAssistantView.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A011D /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/ContentView.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A011E /* FileBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/FileBrowserView.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A011F /* HostMonitorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/HostMonitorView.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0120 /* RemoteEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/RemoteEditorView.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0121 /* SessionEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/SessionEditorView.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0122 /* SessionWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/SessionWorkspaceView.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0123 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/SidebarView.swift; sourceTree = SOURCE_ROOT; };
-		A1B2C3D4E5F60718293A0124 /* TerminalHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/TerminalHostView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0118 /* AICommandAssistantService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Terminal/AICommandAssistantService.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0119 /* CommandSafetyAdvisor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Terminal/CommandSafetyAdvisor.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A011A /* TerminalOutputHighlighter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Terminal/TerminalOutputHighlighter.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A011B /* TerminalPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Terminal/TerminalPreferences.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A011C /* CloudSyncView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/CloudSyncView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A011D /* CommandAssistantView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/CommandAssistantView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A011E /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/ContentView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A011F /* FileBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/FileBrowserView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0120 /* HostMonitorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/HostMonitorView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0121 /* RemoteEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/RemoteEditorView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0122 /* SessionEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/SessionEditorView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0123 /* SessionWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/SessionWorkspaceView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0124 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/SidebarView.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3D4E5F60718293A0125 /* TerminalHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHTools/Views/TerminalHostView.swift; sourceTree = SOURCE_ROOT; };
 		A1B2C3D4E5F60718293A0010 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = SSHTools/Assets.xcassets; sourceTree = SOURCE_ROOT; };
 		A1B2C3D4E5F60718293A0012 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = SSHTools/Info.plist; sourceTree = SOURCE_ROOT; };
 		A1B2C3D4E5F60718293A0013 /* SSHTools.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SSHTools/SSHTools.entitlements; sourceTree = SOURCE_ROOT; };
@@ -142,19 +144,20 @@
 				A1B2C3D4E5F60718293A0115 /* SequentialAuthentication.swift */,
 				A1B2C3D4E5F60718293A0116 /* AppDirectories.swift */,
 				A1B2C3D4E5F60718293A0117 /* RemotePath.swift */,
-				A1B2C3D4E5F60718293A0118 /* CommandSafetyAdvisor.swift */,
-				A1B2C3D4E5F60718293A0119 /* TerminalOutputHighlighter.swift */,
-				A1B2C3D4E5F60718293A011A /* TerminalPreferences.swift */,
-				A1B2C3D4E5F60718293A011B /* CloudSyncView.swift */,
-				A1B2C3D4E5F60718293A011C /* CommandAssistantView.swift */,
-				A1B2C3D4E5F60718293A011D /* ContentView.swift */,
-				A1B2C3D4E5F60718293A011E /* FileBrowserView.swift */,
-				A1B2C3D4E5F60718293A011F /* HostMonitorView.swift */,
-				A1B2C3D4E5F60718293A0120 /* RemoteEditorView.swift */,
-				A1B2C3D4E5F60718293A0121 /* SessionEditorView.swift */,
-				A1B2C3D4E5F60718293A0122 /* SessionWorkspaceView.swift */,
-				A1B2C3D4E5F60718293A0123 /* SidebarView.swift */,
-				A1B2C3D4E5F60718293A0124 /* TerminalHostView.swift */,
+				A1B2C3D4E5F60718293A0118 /* AICommandAssistantService.swift */,
+				A1B2C3D4E5F60718293A0119 /* CommandSafetyAdvisor.swift */,
+				A1B2C3D4E5F60718293A011A /* TerminalOutputHighlighter.swift */,
+				A1B2C3D4E5F60718293A011B /* TerminalPreferences.swift */,
+				A1B2C3D4E5F60718293A011C /* CloudSyncView.swift */,
+				A1B2C3D4E5F60718293A011D /* CommandAssistantView.swift */,
+				A1B2C3D4E5F60718293A011E /* ContentView.swift */,
+				A1B2C3D4E5F60718293A011F /* FileBrowserView.swift */,
+				A1B2C3D4E5F60718293A0120 /* HostMonitorView.swift */,
+				A1B2C3D4E5F60718293A0121 /* RemoteEditorView.swift */,
+				A1B2C3D4E5F60718293A0122 /* SessionEditorView.swift */,
+				A1B2C3D4E5F60718293A0123 /* SessionWorkspaceView.swift */,
+				A1B2C3D4E5F60718293A0124 /* SidebarView.swift */,
+				A1B2C3D4E5F60718293A0125 /* TerminalHostView.swift */,
 				A1B2C3D4E5F60718293A0010 /* Assets.xcassets */,
 				A1B2C3D4E5F60718293A0012 /* Info.plist */,
 				A1B2C3D4E5F60718293A0013 /* SSHTools.entitlements */,
@@ -275,19 +278,20 @@
 				A1B2C3D4E5F60718293A0215 /* SequentialAuthentication.swift in Sources */,
 				A1B2C3D4E5F60718293A0216 /* AppDirectories.swift in Sources */,
 				A1B2C3D4E5F60718293A0217 /* RemotePath.swift in Sources */,
-				A1B2C3D4E5F60718293A0218 /* CommandSafetyAdvisor.swift in Sources */,
-				A1B2C3D4E5F60718293A0219 /* TerminalOutputHighlighter.swift in Sources */,
-				A1B2C3D4E5F60718293A021A /* TerminalPreferences.swift in Sources */,
-				A1B2C3D4E5F60718293A021B /* CloudSyncView.swift in Sources */,
-				A1B2C3D4E5F60718293A021C /* CommandAssistantView.swift in Sources */,
-				A1B2C3D4E5F60718293A021D /* ContentView.swift in Sources */,
-				A1B2C3D4E5F60718293A021E /* FileBrowserView.swift in Sources */,
-				A1B2C3D4E5F60718293A021F /* HostMonitorView.swift in Sources */,
-				A1B2C3D4E5F60718293A0220 /* RemoteEditorView.swift in Sources */,
-				A1B2C3D4E5F60718293A0221 /* SessionEditorView.swift in Sources */,
-				A1B2C3D4E5F60718293A0222 /* SessionWorkspaceView.swift in Sources */,
-				A1B2C3D4E5F60718293A0223 /* SidebarView.swift in Sources */,
-				A1B2C3D4E5F60718293A0224 /* TerminalHostView.swift in Sources */,
+				A1B2C3D4E5F60718293A0218 /* AICommandAssistantService.swift in Sources */,
+				A1B2C3D4E5F60718293A0219 /* CommandSafetyAdvisor.swift in Sources */,
+				A1B2C3D4E5F60718293A021A /* TerminalOutputHighlighter.swift in Sources */,
+				A1B2C3D4E5F60718293A021B /* TerminalPreferences.swift in Sources */,
+				A1B2C3D4E5F60718293A021C /* CloudSyncView.swift in Sources */,
+				A1B2C3D4E5F60718293A021D /* CommandAssistantView.swift in Sources */,
+				A1B2C3D4E5F60718293A021E /* ContentView.swift in Sources */,
+				A1B2C3D4E5F60718293A021F /* FileBrowserView.swift in Sources */,
+				A1B2C3D4E5F60718293A0220 /* HostMonitorView.swift in Sources */,
+				A1B2C3D4E5F60718293A0221 /* RemoteEditorView.swift in Sources */,
+				A1B2C3D4E5F60718293A0222 /* SessionEditorView.swift in Sources */,
+				A1B2C3D4E5F60718293A0223 /* SessionWorkspaceView.swift in Sources */,
+				A1B2C3D4E5F60718293A0224 /* SidebarView.swift in Sources */,
+				A1B2C3D4E5F60718293A0225 /* TerminalHostView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

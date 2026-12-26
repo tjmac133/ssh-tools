@@ -33,8 +33,13 @@ struct ContentView: View {
                 session: session,
                 isCreating: model.isCreatingSession,
                 onCancel: { model.editorSession = nil },
-                onSave: { draft, password, passphrase in
-                    model.saveEditor(draft, password: password, passphrase: passphrase)
+                onSave: { draft, password, passphrase, connectImmediately in
+                    model.saveEditor(
+                        draft,
+                        password: password,
+                        passphrase: passphrase,
+                        connectImmediately: connectImmediately
+                    )
                 }
             )
         }
@@ -85,6 +90,18 @@ struct ContentView: View {
                     .padding(.vertical, 6)
                     .background(model.selectedTabID == tab.id ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.08))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .contextMenu {
+                        Button(tab.isLocal ? "新开本地终端" : "同主机新建会话") {
+                            model.duplicateTab(tab)
+                        }
+                        Divider()
+                        Button("关闭此会话") {
+                            model.closeTab(tab.id)
+                        }
+                        Button("关闭其他会话") {
+                            model.closeOtherTabs(keeping: tab.id)
+                        }
+                    }
                 }
                 Button {
                     model.openLocalTerminal()
@@ -97,7 +114,7 @@ struct ContentView: View {
                 } label: {
                     Image(systemName: "plus")
                 }
-                .help("新建 SSH 连接（⌘N）")
+                .help("添加主机并连接（⌘N）")
             }
             .padding(8)
         }
@@ -107,10 +124,10 @@ struct ContentView: View {
         VStack(spacing: 12) {
             Text("SSH Tools")
                 .font(.largeTitle)
-            Text("从左侧打开已保存会话，或快速连接一台主机。")
+            Text("从左侧主机列表双击打开新会话（同一主机可同时开启多个会话），或直接添加主机。")
                 .foregroundStyle(.secondary)
             HStack(spacing: 12) {
-                Button("快速连接") { model.openQuickConnect() }
+                Button("添加主机") { model.openQuickConnect() }
                     .buttonStyle(.borderedProminent)
                 Button("打开本地终端") { model.openLocalTerminal() }
             }
@@ -120,8 +137,19 @@ struct ContentView: View {
 
     private var groupSheet: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(model.renamingGroup == nil ? "新建分组" : "重命名分组")
-                .font(.title3)
+            if model.renamingGroup != nil {
+                Text("重命名分组")
+                    .font(.title3)
+            } else if let parentName = model.library.groupName(for: model.creatingGroupParentID) {
+                Text("新建子分组")
+                    .font(.title3)
+                Text("上级分组：\(parentName)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("新建分组")
+                    .font(.title3)
+            }
             TextField("分组名称", text: $model.groupNameDraft)
             HStack {
                 Spacer()
@@ -132,7 +160,7 @@ struct ContentView: View {
                     if let group = model.renamingGroup {
                         model.library.renameGroup(id: group.id, to: name)
                     } else {
-                        model.library.addGroup(named: name)
+                        model.library.addGroup(named: name, parentID: model.creatingGroupParentID)
                     }
                     model.showGroupSheet = false
                 }
@@ -140,6 +168,6 @@ struct ContentView: View {
             }
         }
         .padding(24)
-        .frame(width: 320)
+        .frame(width: 340)
     }
 }

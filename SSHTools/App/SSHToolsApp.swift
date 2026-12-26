@@ -12,7 +12,7 @@ struct SSHToolsApp: App {
         }
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("快速连接") {
+                Button("添加主机") {
                     model.openQuickConnect()
                 }
                 .keyboardShortcut("n", modifiers: [.command])
@@ -22,7 +22,14 @@ struct SSHToolsApp: App {
                 }
                 .keyboardShortcut("t", modifiers: [.command])
 
-                Button("关闭标签") {
+                Button("复制当前会话") {
+                    if let tab = model.selectedTab {
+                        model.duplicateTab(tab)
+                    }
+                }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+
+                Button("关闭会话标签") {
                     if let id = model.selectedTabID {
                         model.closeTab(id)
                     }

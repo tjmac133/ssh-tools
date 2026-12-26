@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import LocalAuthentication
 
 /// 网盘账号绑定、加密备份上传与下载恢复协调器。
 @MainActor
@@ -8,12 +9,114 @@ final class CloudSyncService: ObservableObject {
     @Published var isBusy = false
     @Published var statusMessage: String?
     @Published var isStatusError = false
+    @Published var lastAutoBackupError: String?
 
     private let configURL: URL
+    private var autoBackupTask: Task<Void, Never>?
+    private var isApplyingRestore = false
 
     init(configURL: URL = AppDirectories.cloudSyncConfigURL) {
         self.configURL = configURL
         self.config = Self.loadConfig(from: configURL)
+    }
+
+    var hasSavedMasterPassword: Bool {
+        guard let saved = KeychainStore.loadCloudSecret(kind: .backupMasterPassword), !saved.isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    var hasRecoveryKey: Bool {
+        guard let saved = KeychainStore.loadCloudSecret(kind: .backupRecoveryKey), !saved.isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    func savedMasterPassword() -> String? {
+        guard let saved = KeychainStore.loadCloudSecret(kind: .backupMasterPassword), !saved.isEmpty else {
+            return nil
+        }
+        return saved
+    }
+
+    func savedRecoveryKey() -> String? {
+        guard let saved = KeychainStore.loadCloudSecret(kind: .backupRecoveryKey), !saved.isEmpty else {
+            return nil
+        }
+        return saved
+    }
+
+    /// 保存主密码到 Keychain；若尚未生成恢复密钥，自动生成并返回以便用户复制留底。
+    @discardableResult
+    func saveMasterPassword(_ password: String) -> String? {
+        guard !password.isEmpty else {
+            setError(CloudSyncError.emptyMasterPassword.localizedDescription)
+            return nil
+        }
+        do {
+            try KeychainStore.saveCloudSecret(password, kind: .backupMasterPassword)
+            var newlyGeneratedRecoveryKey: String?
+            if !hasRecoveryKey {
+                let key = try CloudBackupCrypto.generateRecoveryKey()
+                try KeychainStore.saveCloudSecret(key, kind: .backupRecoveryKey)
+                newlyGeneratedRecoveryKey = key
+            }
+            objectWillChange.send()
+            if newlyGeneratedRecoveryKey != nil {
+                setInfo("加密主密码已保存到本机 Keychain，并已自动生成恢复密钥，请妥善保存。")
+            } else {
+                setInfo("加密主密码已保存到本机 Keychain（仅存本机，不会上传到网盘）。")
+            }
+            return newlyGeneratedRecoveryKey
+        } catch {
+            setError("保存主密码失败：\(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// 重新生成一把新的恢复密钥并存入本机 Keychain（后续备份将使用新恢复密钥包裹）。
+    func regenerateRecoveryKey() -> String? {
+        do {
+            let key = try CloudBackupCrypto.generateRecoveryKey()
+            try KeychainStore.saveCloudSecret(key, kind: .backupRecoveryKey)
+            objectWillChange.send()
+            setInfo("已生成新的恢复密钥，请妥善复制保存；建议立即上传一次备份以使新恢复密钥生效。")
+            return key
+        } catch {
+            setError("生成恢复密钥失败：\(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// 通过 macOS 触控 ID 或开机密码验证本机身份，验证通过后返回已保存的主密码与恢复密钥。
+    func authenticateAndRevealSecrets() async -> (masterPassword: String?, recoveryKey: String?)? {
+        let context = LAContext()
+        var authError: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
+            setError("无法调用系统身份验证：\(authError?.localizedDescription ?? "未知原因")")
+            return nil
+        }
+        do {
+            let ok = try await context.evaluatePolicy(
+                .deviceOwnerAuthentication,
+                localizedReason: "验证本机身份以查看已保存的加密主密码与恢复密钥"
+            )
+            guard ok else { return nil }
+            return (savedMasterPassword(), savedRecoveryKey())
+        } catch {
+            setError("身份验证已取消或失败。")
+            return nil
+        }
+    }
+
+    func clearSavedMasterPassword() {
+        autoBackupTask?.cancel()
+        autoBackupTask = nil
+        KeychainStore.deleteCloudSecret(kind: .backupMasterPassword)
+        objectWillChange.send()
+        setInfo("已清除本机 Keychain 中保存的加密主密码。")
     }
 
     var isBaiduBound: Bool {
@@ -34,6 +137,74 @@ final class CloudSyncService: ObservableObject {
             return isBaiduBound
         case .webDAV:
             return !config.webDAVBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    /// 若网盘未完成配置、未保存主密码、存在未备份改动或证书缺失，返回中文提醒文案；一切就绪返回 nil。
+    func backupReminderReason(library: SessionLibrary, preferences: TerminalPreferences) -> String? {
+        if !isCurrentProviderReady {
+            return "尚未绑定网盘账号，点击完成云端备份配置"
+        }
+        if config.autoBackupEnabled && !hasSavedMasterPassword {
+            return "尚未保存本地加密主密码，配置完成后可自动备份到云端"
+        }
+        if let autoError = lastAutoBackupError, !autoError.isEmpty {
+            return "上次自动备份失败：\(autoError)"
+        }
+        if config.includeCertificateFiles {
+            let missingCount = library.sessions.filter { session in
+                guard session.authMethod.usesPrivateKey,
+                      let raw = session.privateKeyPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !raw.isEmpty else {
+                    return false
+                }
+                let expanded = (raw as NSString).expandingTildeInPath
+                return !FileManager.default.fileExists(atPath: expanded)
+            }.count
+            if missingCount > 0 {
+                return "有 \(missingCount) 台主机的本地私钥/证书文件缺失，点击检查备份配置"
+            }
+        }
+        guard let lastBackup = config.lastBackupAt else {
+            if !library.sessions.isEmpty {
+                return "当前有 \(library.sessions.count) 台主机尚未备份，点击上传到云端"
+            }
+            return "已绑定网盘但尚未执行过备份，点击上传备份"
+        }
+        if let libModified = library.lastModifiedAt, libModified > lastBackup {
+            return "主机配置有未备份的新改动，点击同步到云端"
+        }
+        if config.includeTerminalPreferences,
+           let prefModified = preferences.lastModifiedAt,
+           prefModified > lastBackup {
+            return "控制台偏好或自定义命令有未备份的新改动，点击同步到云端"
+        }
+        return nil
+    }
+
+    /// 配置发生变更时触发 3 秒防抖后台自动加密备份。
+    func scheduleAutoBackup(
+        library: SessionLibrary,
+        knownHosts: KnownHostStore = .shared,
+        preferences: TerminalPreferences = .shared
+    ) {
+        guard !isApplyingRestore,
+              config.autoBackupEnabled,
+              isCurrentProviderReady,
+              hasSavedMasterPassword else {
+            return
+        }
+        autoBackupTask?.cancel()
+        autoBackupTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, let self else { return }
+            await self.uploadBackup(
+                library: library,
+                knownHosts: knownHosts,
+                preferences: preferences,
+                masterPassword: nil,
+                isAutomatic: true
+            )
         }
     }
 
@@ -175,23 +346,40 @@ final class CloudSyncService: ObservableObject {
         saveConfig()
     }
 
-    /// 打包连接配置和证书/私钥文件，使用主密码 AES-256-GCM 本地加密后上传至网盘。
+    /// 打包主机配置、证书/私钥文件及可选凭据/偏好，使用主密码 AES-256-GCM 加密后上传至网盘。
     func uploadBackup(
         library: SessionLibrary,
         knownHosts: KnownHostStore = .shared,
-        masterPassword: String
+        preferences: TerminalPreferences = .shared,
+        masterPassword: String?,
+        isAutomatic: Bool = false
     ) async {
-        guard !masterPassword.isEmpty else {
-            setError(CloudSyncError.emptyMasterPassword.localizedDescription)
+        let effectivePassword = resolveMasterPassword(input: masterPassword)
+        guard let effectivePassword, !effectivePassword.isEmpty else {
+            if !isAutomatic {
+                setError(CloudSyncError.emptyMasterPassword.localizedDescription)
+            }
             return
+        }
+        if let input = masterPassword, !input.isEmpty {
+            try? KeychainStore.saveCloudSecret(input, kind: .backupMasterPassword)
         }
         saveConfig()
         isBusy = true
         defer { isBusy = false }
 
         do {
-            let bundle = try buildBackupBundle(library: library, knownHosts: knownHosts)
-            let encryptedData = try CloudBackupCrypto.encrypt(bundle, masterPassword: masterPassword)
+            let (bundle, skippedPaths) = buildBackupBundle(
+                library: library,
+                knownHosts: knownHosts,
+                preferences: preferences
+            )
+            let recoveryKey = ensureRecoveryKeyIfPossible()
+            let encryptedData = try CloudBackupCrypto.encrypt(
+                bundle,
+                masterPassword: effectivePassword,
+                recoveryKey: recoveryKey
+            )
 
             switch config.provider {
             case .baiduNetdisk:
@@ -201,22 +389,64 @@ final class CloudSyncService: ObservableObject {
             }
 
             config.lastBackupAt = Date()
+            lastAutoBackupError = nil
             saveConfig()
-            let certCount = bundle.certificates.count
-            let sessionCount = bundle.library.sessions.count
-            setInfo("已加密上传备份（\(sessionCount) 条会话，\(certCount) 个证书/私钥文件）。")
+            let prefix = isAutomatic ? "已自动加密同步" : "已加密上传备份"
+            setInfo(formatBackupSummary(prefix: prefix, bundle: bundle, skippedPaths: skippedPaths))
         } catch {
+            if isAutomatic {
+                lastAutoBackupError = error.localizedDescription
+            }
             setError("上传备份失败：\(error.localizedDescription)")
         }
     }
 
-    /// 从网盘下载加密备份，使用主密码解密并恢复连接配置与证书/私钥文件。
+    /// 导出本地加密备份文件（.enc），便于通过 AirDrop / U 盘迁移到新机器。
+    func exportEncryptedBackup(
+        to localURL: URL,
+        library: SessionLibrary,
+        knownHosts: KnownHostStore = .shared,
+        preferences: TerminalPreferences = .shared,
+        masterPassword: String?
+    ) {
+        guard let effectivePassword = resolveMasterPassword(input: masterPassword), !effectivePassword.isEmpty else {
+            setError(CloudSyncError.emptyMasterPassword.localizedDescription)
+            return
+        }
+        if let input = masterPassword, !input.isEmpty {
+            try? KeychainStore.saveCloudSecret(input, kind: .backupMasterPassword)
+        }
+        saveConfig()
+        do {
+            let (bundle, skippedPaths) = buildBackupBundle(
+                library: library,
+                knownHosts: knownHosts,
+                preferences: preferences
+            )
+            let recoveryKey = ensureRecoveryKeyIfPossible()
+            let encryptedData = try CloudBackupCrypto.encrypt(
+                bundle,
+                masterPassword: effectivePassword,
+                recoveryKey: recoveryKey
+            )
+            try encryptedData.write(to: localURL, options: .atomic)
+            config.lastBackupAt = Date()
+            lastAutoBackupError = nil
+            saveConfig()
+            setInfo(formatBackupSummary(prefix: "已导出本地加密备份", bundle: bundle, skippedPaths: skippedPaths))
+        } catch {
+            setError("导出失败：\(error.localizedDescription)")
+        }
+    }
+
+    /// 从网盘下载加密备份，使用主密码解密并恢复主机配置、证书/私钥与可选凭据。
     func restoreBackup(
         into library: SessionLibrary,
         knownHosts: KnownHostStore = .shared,
-        masterPassword: String
+        preferences: TerminalPreferences = .shared,
+        masterPassword: String?
     ) async {
-        guard !masterPassword.isEmpty else {
+        guard let effectivePassword = resolveMasterPassword(input: masterPassword), !effectivePassword.isEmpty else {
             setError(CloudSyncError.emptyMasterPassword.localizedDescription)
             return
         }
@@ -233,35 +463,153 @@ final class CloudSyncService: ObservableObject {
                 encryptedData = try await downloadFromWebDAV()
             }
 
-            let bundle = try CloudBackupCrypto.decrypt(encryptedData, masterPassword: masterPassword)
-            let restoredPaths = try restoreCertificates(bundle.certificates)
-
-            var restoredSnapshot = bundle.library
-            for index in restoredSnapshot.sessions.indices {
-                let idKey = restoredSnapshot.sessions[index].id.uuidString
-                if let fileName = bundle.sessionCertificateMap[idKey],
-                   let localURL = restoredPaths[fileName] {
-                    restoredSnapshot.sessions[index].privateKeyPath = localURL.path
-                }
+            let summary = try applyEncryptedBackup(
+                encryptedData,
+                into: library,
+                knownHosts: knownHosts,
+                preferences: preferences,
+                masterPassword: effectivePassword
+            )
+            if let input = masterPassword, !input.isEmpty {
+                try? KeychainStore.saveCloudSecret(input, kind: .backupMasterPassword)
             }
-
-            library.mergeSnapshot(restoredSnapshot)
-            if config.includeKnownHosts && !bundle.knownHosts.isEmpty {
-                knownHosts.importRecords(bundle.knownHosts)
-            }
-
-            config.lastRestoreAt = Date()
+            let now = Date()
+            config.lastRestoreAt = now
+            config.lastBackupAt = now
+            lastAutoBackupError = nil
             saveConfig()
-            setInfo("已从网盘恢复 \(restoredSnapshot.sessions.count) 条会话与 \(bundle.certificates.count) 个证书/私钥文件。")
+            setInfo("已从网盘恢复：\(summary)")
         } catch {
             setError("下载恢复失败：\(error.localizedDescription)")
         }
     }
 
+    /// 从本地加密备份文件（.enc）解密并恢复配置与证书。
+    func importEncryptedBackup(
+        from localURL: URL,
+        into library: SessionLibrary,
+        knownHosts: KnownHostStore = .shared,
+        preferences: TerminalPreferences = .shared,
+        masterPassword: String?
+    ) {
+        guard let effectivePassword = resolveMasterPassword(input: masterPassword), !effectivePassword.isEmpty else {
+            setError(CloudSyncError.emptyMasterPassword.localizedDescription)
+            return
+        }
+        let accessed = localURL.startAccessingSecurityScopedResource()
+        defer {
+            if accessed {
+                localURL.stopAccessingSecurityScopedResource()
+            }
+        }
+        do {
+            let encryptedData = try Data(contentsOf: localURL)
+            let summary = try applyEncryptedBackup(
+                encryptedData,
+                into: library,
+                knownHosts: knownHosts,
+                preferences: preferences,
+                masterPassword: effectivePassword
+            )
+            if let input = masterPassword, !input.isEmpty {
+                try? KeychainStore.saveCloudSecret(input, kind: .backupMasterPassword)
+            }
+            let now = Date()
+            config.lastRestoreAt = now
+            config.lastBackupAt = now
+            lastAutoBackupError = nil
+            saveConfig()
+            setInfo("已从本地备份恢复：\(summary)")
+        } catch {
+            setError("导入恢复失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func resolveMasterPassword(input: String?) -> String? {
+        if let input, !input.isEmpty {
+            return input
+        }
+        return savedMasterPassword()
+    }
+
+    private func ensureRecoveryKeyIfPossible() -> String? {
+        if let existing = savedRecoveryKey() {
+            return existing
+        }
+        if let generated = try? CloudBackupCrypto.generateRecoveryKey() {
+            try? KeychainStore.saveCloudSecret(generated, kind: .backupRecoveryKey)
+            return generated
+        }
+        return nil
+    }
+
+    private func applyEncryptedBackup(
+        _ encryptedData: Data,
+        into library: SessionLibrary,
+        knownHosts: KnownHostStore,
+        preferences: TerminalPreferences,
+        masterPassword: String
+    ) throws -> String {
+        isApplyingRestore = true
+        defer { isApplyingRestore = false }
+        let bundle = try CloudBackupCrypto.decrypt(encryptedData, secret: masterPassword)
+        let restoredPaths = try restoreCertificates(bundle.certificates)
+
+        var restoredSnapshot = bundle.library
+        for index in restoredSnapshot.sessions.indices {
+            let idKey = restoredSnapshot.sessions[index].id.uuidString
+            if let fileName = bundle.sessionCertificateMap[idKey],
+               let localURL = restoredPaths[fileName] {
+                restoredSnapshot.sessions[index].privateKeyPath = localURL.path
+            }
+        }
+
+        library.mergeSnapshot(restoredSnapshot)
+        if config.includeKnownHosts && !bundle.knownHosts.isEmpty {
+            knownHosts.importRecords(bundle.knownHosts)
+        }
+
+        var restoredCredentialCount = 0
+        if let credentials = bundle.credentials {
+            for item in credentials {
+                var savedAny = false
+                if let password = item.password, !password.isEmpty {
+                    try? KeychainStore.save(password, sessionID: item.sessionID, kind: .password)
+                    savedAny = true
+                }
+                if let passphrase = item.passphrase, !passphrase.isEmpty {
+                    try? KeychainStore.save(passphrase, sessionID: item.sessionID, kind: .passphrase)
+                    savedAny = true
+                }
+                if savedAny {
+                    restoredCredentialCount += 1
+                }
+            }
+        }
+
+        if config.includeTerminalPreferences, let prefs = bundle.terminalPreferences {
+            preferences.applySnapshot(prefs)
+        }
+        if let llmKey = bundle.llmAPIKey, !llmKey.isEmpty {
+            try? KeychainStore.saveCloudSecret(llmKey, kind: .llmAPIKey)
+        }
+
+        var parts = [
+            "\(restoredSnapshot.groups.count) 个分组",
+            "\(restoredSnapshot.sessions.count) 台主机",
+            "\(bundle.certificates.count) 个证书/私钥文件"
+        ]
+        if restoredCredentialCount > 0 {
+            parts.append("\(restoredCredentialCount) 组主机凭据")
+        }
+        return parts.joined(separator: "，")
+    }
+
     private func buildBackupBundle(
         library: SessionLibrary,
-        knownHosts: KnownHostStore
-    ) throws -> CloudBackupBundle {
+        knownHosts: KnownHostStore,
+        preferences: TerminalPreferences
+    ) -> (bundle: CloudBackupBundle, skippedPaths: [String]) {
         let snapshot = library.makeSnapshot()
         let hostRecords = config.includeKnownHosts ? knownHosts.allRecords() : []
 
@@ -269,15 +617,17 @@ final class CloudSyncService: ObservableObject {
         var sessionCertMap: [String: String] = [:]
         var pathToStoredName: [String: String] = [:]
         var usedNames = Set<String>()
+        var skippedPaths: [String] = []
 
-        func includeFile(at rawPath: String) throws -> String {
+        func includeFile(at rawPath: String) -> String? {
             let expanded = (rawPath as NSString).expandingTildeInPath
             if let existingName = pathToStoredName[expanded] {
                 return existingName
             }
             let fileURL = URL(fileURLWithPath: expanded)
             guard let data = try? Data(contentsOf: fileURL) else {
-                throw CloudSyncError.certificateReadFailed(rawPath)
+                skippedPaths.append(rawPath)
+                return nil
             }
             let safeName = uniqueSafeFileName(base: fileURL.lastPathComponent, used: &usedNames)
             let item = CloudCertificateItem(
@@ -298,25 +648,75 @@ final class CloudSyncService: ObservableObject {
                       !path.isEmpty else {
                     continue
                 }
-                let storedName = try includeFile(at: path)
-                sessionCertMap[session.id.uuidString] = storedName
+                if let storedName = includeFile(at: path) {
+                    sessionCertMap[session.id.uuidString] = storedName
+                }
             }
 
             for extraPath in config.extraCertificatePaths {
                 let trimmed = extraPath.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { continue }
-                _ = try includeFile(at: trimmed)
+                _ = includeFile(at: trimmed)
             }
         }
 
-        return CloudBackupBundle(
-            version: 1,
+        var credentials: [CloudSessionCredential]? = nil
+        if config.includeCredentials {
+            var collected: [CloudSessionCredential] = []
+            for session in snapshot.sessions {
+                let password = session.authMethod.usesPassword
+                    ? KeychainStore.load(sessionID: session.id, kind: .password)
+                    : nil
+                let passphrase = session.authMethod.usesPrivateKey
+                    ? KeychainStore.load(sessionID: session.id, kind: .passphrase)
+                    : nil
+                if (password != nil && !(password?.isEmpty ?? true))
+                    || (passphrase != nil && !(passphrase?.isEmpty ?? true)) {
+                    collected.append(
+                        CloudSessionCredential(
+                            sessionID: session.id,
+                            password: password,
+                            passphrase: passphrase
+                        )
+                    )
+                }
+            }
+            credentials = collected
+        }
+
+        let prefsSnapshot = config.includeTerminalPreferences ? preferences.makeSnapshot() : nil
+        let llmKey = (config.includeTerminalPreferences && config.includeCredentials)
+            ? KeychainStore.loadCloudSecret(kind: .llmAPIKey)
+            : nil
+
+        let bundle = CloudBackupBundle(
+            version: 2,
             createdAt: Date(),
             library: snapshot,
             knownHosts: hostRecords,
             certificates: certificates,
-            sessionCertificateMap: sessionCertMap
+            sessionCertificateMap: sessionCertMap,
+            credentials: credentials,
+            terminalPreferences: prefsSnapshot,
+            llmAPIKey: llmKey
         )
+        return (bundle, skippedPaths)
+    }
+
+    private func formatBackupSummary(prefix: String, bundle: CloudBackupBundle, skippedPaths: [String]) -> String {
+        var parts = [
+            "\(bundle.library.groups.count) 个分组",
+            "\(bundle.library.sessions.count) 台主机",
+            "\(bundle.certificates.count) 个证书/私钥文件"
+        ]
+        if let credCount = bundle.credentials?.count, credCount > 0 {
+            parts.append("\(credCount) 组主机凭据")
+        }
+        var text = "\(prefix)（\(parts.joined(separator: "，"))）。"
+        if !skippedPaths.isEmpty {
+            text += " 已跳过 \(skippedPaths.count) 个不存在的本地文件。"
+        }
+        return text
     }
 
     private func restoreCertificates(_ items: [CloudCertificateItem]) throws -> [String: URL] {

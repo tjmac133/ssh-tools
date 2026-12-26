@@ -16,6 +16,7 @@ final class AppModel: ObservableObject {
     @Published var showGroupSheet = false
     @Published var showCloudSyncSheet = false
     @Published var renamingGroup: SessionGroup?
+    @Published var creatingGroupParentID: UUID?
     @Published var alertMessage: String?
 
     private var cancellables = Set<AnyCancellable>()
@@ -33,15 +34,60 @@ final class AppModel: ObservableObject {
                 self?.objectWillChange.send()
             }
             .store(in: &cancellables)
+
+        cloudSync.objectWillChange
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
+            .store(in: &cancellables)
+
+        // 主机库或控制台偏好变更时，触发防抖自动加密备份（已绑定网盘且已保存主密码时生效）。
+        library.$lastModifiedAt
+            .dropFirst()
+            .compactMap { $0 }
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.cloudSync.scheduleAutoBackup(library: self.library, preferences: self.terminalPreferences)
+            }
+            .store(in: &cancellables)
+
+        terminalPreferences.$lastModifiedAt
+            .dropFirst()
+            .compactMap { $0 }
+            .sink { [weak self] _ in
+                guard let self else { return }
+                if self.cloudSync.config.includeTerminalPreferences {
+                    self.cloudSync.scheduleAutoBackup(library: self.library, preferences: self.terminalPreferences)
+                }
+            }
+            .store(in: &cancellables)
+    }
+
+    var backupReminderReason: String? {
+        cloudSync.backupReminderReason(library: library, preferences: terminalPreferences)
     }
 
     var selectedTab: SSHSessionController? {
         tabs.first { $0.id == selectedTabID }
     }
 
-    func openQuickConnect() {
-        editorSession = SSHSession(name: "新会话", host: "", username: NSUserName())
+    func openQuickConnect(inGroup groupID: UUID? = nil) {
+        editorSession = SSHSession(name: "新主机", groupID: groupID, host: "", username: NSUserName())
         isCreatingSession = true
+    }
+
+    func beginCreateGroup(parentID: UUID? = nil) {
+        renamingGroup = nil
+        creatingGroupParentID = parentID
+        groupNameDraft = ""
+        showGroupSheet = true
+    }
+
+    func beginRenameGroup(_ group: SessionGroup) {
+        renamingGroup = group
+        creatingGroupParentID = group.parentID
+        groupNameDraft = group.name
+        showGroupSheet = true
     }
 
     func edit(_ session: SSHSession) {
@@ -49,7 +95,7 @@ final class AppModel: ObservableObject {
         isCreatingSession = false
     }
 
-    func saveEditor(_ session: SSHSession, password: String?, passphrase: String?) {
+    func saveEditor(_ session: SSHSession, password: String?, passphrase: String?, connectImmediately: Bool = true) {
         var stored = session
         if stored.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             stored.name = stored.displayTarget
@@ -85,25 +131,53 @@ final class AppModel: ObservableObject {
         }
 
         editorSession = nil
-        open(stored, password: password, passphrase: passphrase)
+        if connectImmediately {
+            openNewSession(for: stored, password: password, passphrase: passphrase)
+        }
     }
 
-    func open(_ session: SSHSession, password: String? = nil, passphrase: String? = nil) {
-        if let existing = tabs.first(where: { !$0.isLocal && $0.session.id == session.id && ($0.isConnected || $0.state == .connecting) }) {
-            selectedTabID = existing.id
-            return
-        }
+    /// 为指定主机新建一个独立会话标签（同一主机允许同时打开多个会话）。
+    func openNewSession(for host: SSHSession, password: String? = nil, passphrase: String? = nil) {
+        let existingCount = tabs.filter { !$0.isLocal && $0.session.id == host.id }.count
         let controller = SSHSessionController(
-            session: session,
+            session: host,
             password: password,
             passphrase: passphrase,
             onSessionUpdated: { [weak self] updated in
                 self?.library.upsert(updated)
             }
         )
+        if existingCount > 0 {
+            controller.tabTitle = "\(host.name) #\(existingCount + 1)"
+        }
         tabs.append(controller)
         selectedTabID = controller.id
         controller.connect()
+    }
+
+    func open(_ session: SSHSession, password: String? = nil, passphrase: String? = nil) {
+        openNewSession(for: session, password: password, passphrase: passphrase)
+    }
+
+    /// 基于当前标签再开一个同主机（或本地终端）的新会话。
+    func duplicateTab(_ controller: SSHSessionController) {
+        if controller.isLocal {
+            openLocalTerminal(workingDirectory: controller.currentDirectory)
+        } else {
+            let latestHost = library.sessions.first { $0.id == controller.session.id } ?? controller.session
+            openNewSession(for: latestHost)
+        }
+    }
+
+    func activeSessionCount(for hostID: UUID) -> Int {
+        tabs.filter { !$0.isLocal && $0.session.id == hostID }.count
+    }
+
+    func closeOtherTabs(keeping id: UUID) {
+        let toClose = tabs.filter { $0.id != id }.map(\.id)
+        for tabID in toClose {
+            closeTab(tabID)
+        }
     }
 
     func openLocalTerminal(workingDirectory: String = NSHomeDirectory()) {

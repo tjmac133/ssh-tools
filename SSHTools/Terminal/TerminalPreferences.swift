@@ -229,6 +229,81 @@ struct CommandSnippet: Codable, Identifiable, Hashable, Sendable {
     ]
 }
 
+/// 工作区面板布局方向（终端与目录/工具面板的排列方式）。
+enum WorkspaceLayoutMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case horizontal // 终端在左，目录在右
+    case vertical   // 终端在上，目录在下
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .horizontal:
+            return "左右分栏"
+        case .vertical:
+            return "上下分栏"
+        }
+    }
+}
+
+/// 大模型接口协议格式。
+enum LLMAPIProtocol: String, Codable, CaseIterable, Identifiable, Sendable {
+    case openAIChatCompletions
+    case openAIResponses
+    case anthropicMessages
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .openAIChatCompletions:
+            return "OpenAI Chat Completions 格式"
+        case .openAIResponses:
+            return "OpenAI Responses API 格式"
+        case .anthropicMessages:
+            return "Anthropic Messages 格式"
+        }
+    }
+}
+
+/// 大模型命令查询配置（API Key 仅保存在本机 Keychain，不写入此模型）。
+struct LLMCommandConfig: Codable, Equatable, Sendable {
+    var providerID: String = "openai"
+    var apiProtocol: LLMAPIProtocol = .openAIChatCompletions
+    var baseURL: String = "https://api.openai.com/v1"
+    var model: String = "gpt-4o-mini"
+    /// 是否已授权将 AI 查询到的非高危命令自动写入控制台。
+    var allowAutoWriteToTerminal: Bool = false
+    /// 是否在自动写入后直接发送回车执行（仅对非高危命令生效）。
+    var autoExecuteAfterWrite: Bool = false
+
+    init(
+        providerID: String = "openai",
+        apiProtocol: LLMAPIProtocol = .openAIChatCompletions,
+        baseURL: String = "https://api.openai.com/v1",
+        model: String = "gpt-4o-mini",
+        allowAutoWriteToTerminal: Bool = false,
+        autoExecuteAfterWrite: Bool = false
+    ) {
+        self.providerID = providerID
+        self.apiProtocol = apiProtocol
+        self.baseURL = baseURL
+        self.model = model
+        self.allowAutoWriteToTerminal = allowAutoWriteToTerminal
+        self.autoExecuteAfterWrite = autoExecuteAfterWrite
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.providerID = try container.decodeIfPresent(String.self, forKey: .providerID) ?? "custom"
+        self.apiProtocol = try container.decodeIfPresent(LLMAPIProtocol.self, forKey: .apiProtocol) ?? .openAIChatCompletions
+        self.baseURL = try container.decodeIfPresent(String.self, forKey: .baseURL) ?? "https://api.openai.com/v1"
+        self.model = try container.decodeIfPresent(String.self, forKey: .model) ?? "gpt-4o-mini"
+        self.allowAutoWriteToTerminal = try container.decodeIfPresent(Bool.self, forKey: .allowAutoWriteToTerminal) ?? false
+        self.autoExecuteAfterWrite = try container.decodeIfPresent(Bool.self, forKey: .autoExecuteAfterWrite) ?? false
+    }
+}
+
 /// 终端外观、高亮规则与自定义命令持久化模型。
 struct TerminalPreferencesSnapshot: Codable, Sendable {
     var selectedThemeID: TerminalThemeID = .oneDark
@@ -237,6 +312,10 @@ struct TerminalPreferencesSnapshot: Codable, Sendable {
     var enabledHighlightKinds: [HighlightRuleKind] = HighlightRuleKind.allCases
     var dangerousCommandWarningEnabled: Bool = true
     var customSnippets: [CommandSnippet] = []
+    var workspaceLayout: WorkspaceLayoutMode = .horizontal
+    var sidePanelWidth: Double = 360
+    var bottomPanelHeight: Double = 260
+    var llmConfig: LLMCommandConfig?
 }
 
 /// 全局共享的终端偏好设置。
@@ -262,6 +341,19 @@ final class TerminalPreferences: ObservableObject {
     @Published var customSnippets: [CommandSnippet] {
         didSet { persist() }
     }
+    @Published var workspaceLayout: WorkspaceLayoutMode {
+        didSet { persist() }
+    }
+    @Published var sidePanelWidth: Double {
+        didSet { persist() }
+    }
+    @Published var bottomPanelHeight: Double {
+        didSet { persist() }
+    }
+    @Published var llmConfig: LLMCommandConfig {
+        didSet { persist() }
+    }
+    @Published private(set) var lastModifiedAt: Date?
 
     private let fileURL: URL
     private var isLoading = false
@@ -276,6 +368,10 @@ final class TerminalPreferences: ObservableObject {
         self.enabledHighlightKinds = Set(snapshot.enabledHighlightKinds)
         self.dangerousCommandWarningEnabled = snapshot.dangerousCommandWarningEnabled
         self.customSnippets = snapshot.customSnippets
+        self.workspaceLayout = snapshot.workspaceLayout
+        self.sidePanelWidth = min(max(snapshot.sidePanelWidth, 240), 900)
+        self.bottomPanelHeight = min(max(snapshot.bottomPanelHeight, 160), 650)
+        self.llmConfig = snapshot.llmConfig ?? LLMCommandConfig()
         self.isLoading = false
     }
 
@@ -322,6 +418,43 @@ final class TerminalPreferences: ObservableObject {
         customSnippets.removeAll { $0.id == id }
     }
 
+    func makeSnapshot() -> TerminalPreferencesSnapshot {
+        TerminalPreferencesSnapshot(
+            selectedThemeID: selectedThemeID,
+            fontSize: fontSize,
+            highlightingEnabled: highlightingEnabled,
+            enabledHighlightKinds: Array(enabledHighlightKinds),
+            dangerousCommandWarningEnabled: dangerousCommandWarningEnabled,
+            customSnippets: customSnippets,
+            workspaceLayout: workspaceLayout,
+            sidePanelWidth: sidePanelWidth,
+            bottomPanelHeight: bottomPanelHeight,
+            llmConfig: llmConfig
+        )
+    }
+
+    func applySnapshot(_ snapshot: TerminalPreferencesSnapshot) {
+        isLoading = true
+        selectedThemeID = snapshot.selectedThemeID
+        fontSize = min(max(snapshot.fontSize, 10), 24)
+        highlightingEnabled = snapshot.highlightingEnabled
+        enabledHighlightKinds = Set(snapshot.enabledHighlightKinds)
+        dangerousCommandWarningEnabled = snapshot.dangerousCommandWarningEnabled
+        // 合并自定义命令，避免覆盖本机已添加的条目
+        var existingIDs = Set(customSnippets.map(\.id))
+        for snippet in snapshot.customSnippets where existingIDs.insert(snippet.id).inserted {
+            customSnippets.append(snippet)
+        }
+        workspaceLayout = snapshot.workspaceLayout
+        sidePanelWidth = min(max(snapshot.sidePanelWidth, 240), 900)
+        bottomPanelHeight = min(max(snapshot.bottomPanelHeight, 160), 650)
+        if let incomingLLM = snapshot.llmConfig {
+            llmConfig = incomingLLM
+        }
+        isLoading = false
+        persist()
+    }
+
     private func persist() {
         guard !isLoading else { return }
         let snapshot = TerminalPreferencesSnapshot(
@@ -330,12 +463,17 @@ final class TerminalPreferences: ObservableObject {
             highlightingEnabled: highlightingEnabled,
             enabledHighlightKinds: Array(enabledHighlightKinds),
             dangerousCommandWarningEnabled: dangerousCommandWarningEnabled,
-            customSnippets: customSnippets
+            customSnippets: customSnippets,
+            workspaceLayout: workspaceLayout,
+            sidePanelWidth: sidePanelWidth,
+            bottomPanelHeight: bottomPanelHeight,
+            llmConfig: llmConfig
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(snapshot) else { return }
         try? data.write(to: fileURL, options: .atomic)
+        lastModifiedAt = Date()
     }
 
     private static func loadSnapshot(from url: URL) -> TerminalPreferencesSnapshot {

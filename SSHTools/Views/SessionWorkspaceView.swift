@@ -1,52 +1,93 @@
+import AppKit
 import SwiftUI
 
 /// 单个标签：状态条、终端、文件浏览器、远端编辑器、命令提醒。
 struct SessionWorkspaceView: View {
+    @EnvironmentObject private var model: AppModel
     @ObservedObject var controller: SSHSessionController
     @ObservedObject private var preferences = TerminalPreferences.shared
+
+    @State private var dragStartPanelSize: CGFloat?
+    @State private var editorHeight: CGFloat = 220
+    @State private var dragStartEditorHeight: CGFloat?
+
+    private var hasAuxiliaryPanel: Bool {
+        controller.activePanel != nil
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             statusBar
             Divider()
-            HSplitView {
-                VStack(spacing: 0) {
-                    if let warning = controller.commandWarning {
-                        commandWarningBanner(warning)
-                    }
-                    if !controller.inlineCommandSuggestions.isEmpty {
-                        inlineSuggestionsBar
-                    }
-                    TerminalHostView(
-                        controller: controller,
-                        theme: preferences.currentTheme,
-                        fontSize: preferences.fontSize
-                    )
-                }
-                .frame(minWidth: 360)
+            GeometryReader { geometry in
+                let totalWidth = geometry.size.width
+                let totalHeight = geometry.size.height
 
-                if controller.showFileBrowser || controller.showHostMonitor || controller.showCommandAssistant {
-                    VSplitView {
-                        if controller.showCommandAssistant {
-                            CommandAssistantView(controller: controller, preferences: preferences)
-                                .frame(minWidth: 280, minHeight: 180)
-                        }
-                        if controller.showHostMonitor {
-                            HostMonitorView(controller: controller)
-                                .frame(minWidth: 280, minHeight: 180)
-                        }
-                        if controller.showFileBrowser {
-                            FileBrowserView(controller: controller)
-                                .frame(minWidth: 280, minHeight: 180)
-                        }
-                        if controller.editorPath != nil {
-                            RemoteEditorView(controller: controller)
-                                .frame(minHeight: 180)
+                if preferences.workspaceLayout == .horizontal {
+                    HStack(spacing: 0) {
+                        terminalPane
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        if hasAuxiliaryPanel {
+                            let maxSide = max(240, totalWidth - 280)
+                            let panelWidth = min(max(CGFloat(preferences.sidePanelWidth), 240), maxSide)
+
+                            WorkspaceResizeHandle(
+                                axis: .horizontal,
+                                onDragChanged: { delta in
+                                    let base = dragStartPanelSize ?? panelWidth
+                                    if dragStartPanelSize == nil {
+                                        dragStartPanelSize = base
+                                    }
+                                    let next = min(max(base - delta, 240), maxSide)
+                                    preferences.sidePanelWidth = Double(next)
+                                },
+                                onDragEnded: {
+                                    dragStartPanelSize = nil
+                                },
+                                onDoubleClick: {
+                                    preferences.sidePanelWidth = 360
+                                }
+                            )
+
+                            auxiliaryPanels(isHorizontalLayout: true)
+                                .frame(width: panelWidth, height: totalHeight)
                         }
                     }
-                    .frame(minWidth: 300)
+                } else {
+                    VStack(spacing: 0) {
+                        terminalPane
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        if hasAuxiliaryPanel {
+                            let maxBottom = max(160, totalHeight - 180)
+                            let panelHeight = min(max(CGFloat(preferences.bottomPanelHeight), 160), maxBottom)
+
+                            WorkspaceResizeHandle(
+                                axis: .vertical,
+                                onDragChanged: { delta in
+                                    let base = dragStartPanelSize ?? panelHeight
+                                    if dragStartPanelSize == nil {
+                                        dragStartPanelSize = base
+                                    }
+                                    let next = min(max(base - delta, 160), maxBottom)
+                                    preferences.bottomPanelHeight = Double(next)
+                                },
+                                onDragEnded: {
+                                    dragStartPanelSize = nil
+                                },
+                                onDoubleClick: {
+                                    preferences.bottomPanelHeight = 260
+                                }
+                            )
+
+                            auxiliaryPanels(isHorizontalLayout: false)
+                                .frame(width: totalWidth, height: panelHeight)
+                        }
+                    }
                 }
             }
+            .coordinateSpace(name: "workspaceSplit")
         }
         .sheet(item: $controller.hostKeyPrompt) { prompt in
             HostKeyPromptView(prompt: prompt) { accepted in
@@ -83,19 +124,37 @@ struct SessionWorkspaceView: View {
             Text(statusText)
                 .font(.callout)
             Spacer()
+            Button {
+                model.duplicateTab(controller)
+            } label: {
+                Label("新会话", systemImage: "plus.rectangle.on.rectangle")
+            }
+            .help(controller.isLocal ? "再开一个本地终端会话" : "对当前主机再开一个独立会话")
             themeMenu
-            Toggle("命令", isOn: $controller.showCommandAssistant)
-                .toggleStyle(.button)
-                .help(controller.showCommandAssistant ? "收起命令提醒" : "展开常用命令与提醒")
-            Toggle("主机", isOn: Binding(
-                get: { controller.showHostMonitor },
-                set: { controller.setShowHostMonitor($0) }
+            Toggle("命令", isOn: Binding(
+                get: { controller.activePanel == .commands },
+                set: { controller.selectPanel($0 ? .commands : nil) }
             ))
                 .toggleStyle(.button)
-                .help(controller.showHostMonitor ? "收起主机状态" : "查看 CPU、内存、网络")
-            Toggle("文件", isOn: $controller.showFileBrowser)
+                .help(controller.activePanel == .commands ? "收起命令助手" : "查看命令助手与 AI 查命令")
+            Toggle("系统信息", isOn: Binding(
+                get: { controller.activePanel == .hostMonitor },
+                set: { controller.selectPanel($0 ? .hostMonitor : nil) }
+            ))
                 .toggleStyle(.button)
-                .help(controller.showFileBrowser ? "收起目录" : "展开目录")
+                .help(controller.activePanel == .hostMonitor ? "收起系统信息" : "查看 CPU、内存、磁盘、网络")
+            Toggle("文件", isOn: Binding(
+                get: { controller.activePanel == .files },
+                set: { controller.selectPanel($0 ? .files : nil) }
+            ))
+                .toggleStyle(.button)
+                .help(controller.activePanel == .files ? "收起文件目录" : "展开文件目录")
+            Button {
+                preferences.workspaceLayout = preferences.workspaceLayout == .horizontal ? .vertical : .horizontal
+            } label: {
+                Image(systemName: preferences.workspaceLayout == .horizontal ? "rectangle.split.1x2" : "rectangle.split.2x1")
+            }
+            .help(preferences.workspaceLayout == .horizontal ? "切换为上下分栏（终端在上，目录在下）" : "切换为左右分栏（终端在左，目录在右）")
             if case .disconnected = controller.state {
                 Button(controller.isLocal ? "重新启动" : "重新连接") { controller.reconnect() }
             }
@@ -220,6 +279,73 @@ struct SessionWorkspaceView: View {
         .background(Color.secondary.opacity(0.08))
     }
 
+    private var terminalPane: some View {
+        VStack(spacing: 0) {
+            if let warning = controller.commandWarning {
+                commandWarningBanner(warning)
+            }
+            if !controller.inlineCommandSuggestions.isEmpty {
+                inlineSuggestionsBar
+            }
+            TerminalHostView(
+                controller: controller,
+                theme: preferences.currentTheme,
+                fontSize: preferences.fontSize
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func auxiliaryPanels(isHorizontalLayout: Bool) -> some View {
+        switch controller.activePanel {
+        case .commands:
+            CommandAssistantView(controller: controller, preferences: preferences)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .hostMonitor:
+            HostMonitorView(controller: controller)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .files:
+            if isHorizontalLayout {
+                VStack(spacing: 0) {
+                    FileBrowserView(controller: controller)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if controller.editorPath != nil {
+                        WorkspaceResizeHandle(
+                            axis: .vertical,
+                            onDragChanged: { delta in
+                                let base = dragStartEditorHeight ?? editorHeight
+                                if dragStartEditorHeight == nil {
+                                    dragStartEditorHeight = base
+                                }
+                                editorHeight = min(max(base - delta, 120), 460)
+                            },
+                            onDragEnded: {
+                                dragStartEditorHeight = nil
+                            },
+                            onDoubleClick: {
+                                editorHeight = 220
+                            }
+                        )
+                        RemoteEditorView(controller: controller)
+                            .frame(height: editorHeight)
+                    }
+                }
+            } else {
+                HStack(spacing: 0) {
+                    FileBrowserView(controller: controller)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if controller.editorPath != nil {
+                        Divider()
+                        RemoteEditorView(controller: controller)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            }
+        case nil:
+            EmptyView()
+        }
+    }
+
     private var statusText: String {
         switch controller.state {
         case .idle:
@@ -326,5 +452,84 @@ private struct CredentialPromptView: View {
         }
         .padding(24)
         .frame(width: 380)
+    }
+}
+
+/// 宽热区可拖拽分割条：悬停变色并切换调整光标，拖动流畅，双击恢复默认尺寸。
+private struct WorkspaceResizeHandle: View {
+    enum Axis {
+        case horizontal // 左右拖拽改变宽度
+        case vertical   // 上下拖拽改变高度
+    }
+
+    let axis: Axis
+    let onDragChanged: (CGFloat) -> Void
+    let onDragEnded: () -> Void
+    let onDoubleClick: () -> Void
+
+    @State private var isHovering = false
+    @State private var isDragging = false
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(isDragging ? Color.accentColor.opacity(0.22) : (isHovering ? Color.accentColor.opacity(0.1) : Color.clear))
+
+            if axis == .horizontal {
+                Rectangle()
+                    .fill(isDragging || isHovering ? Color.accentColor : Color(nsColor: .separatorColor))
+                    .frame(width: isDragging || isHovering ? 2 : 1)
+                Capsule()
+                    .fill(isDragging || isHovering ? Color.accentColor : Color.secondary.opacity(0.45))
+                    .frame(width: 3, height: 28)
+            } else {
+                Rectangle()
+                    .fill(isDragging || isHovering ? Color.accentColor : Color(nsColor: .separatorColor))
+                    .frame(height: isDragging || isHovering ? 2 : 1)
+                Capsule()
+                    .fill(isDragging || isHovering ? Color.accentColor : Color.secondary.opacity(0.45))
+                    .frame(width: 28, height: 3)
+            }
+        }
+        .frame(
+            width: axis == .horizontal ? 8 : nil,
+            height: axis == .vertical ? 8 : nil
+        )
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering && !isHovering {
+                isHovering = true
+                if axis == .horizontal {
+                    NSCursor.resizeLeftRight.push()
+                } else {
+                    NSCursor.resizeUpDown.push()
+                }
+            } else if !hovering && isHovering {
+                isHovering = false
+                NSCursor.pop()
+            }
+        }
+        .onDisappear {
+            if isHovering {
+                isHovering = false
+                NSCursor.pop()
+            }
+        }
+        .onTapGesture(count: 2) {
+            onDoubleClick()
+        }
+        .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .named("workspaceSplit"))
+                .onChanged { value in
+                    isDragging = true
+                    let delta = axis == .horizontal ? value.translation.width : value.translation.height
+                    onDragChanged(delta)
+                }
+                .onEnded { _ in
+                    isDragging = false
+                    onDragEnded()
+                }
+        )
+        .help("拖动调整大小，双击恢复默认比例")
     }
 }

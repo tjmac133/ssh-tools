@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// 左侧会话树：分组、快速重开、编辑、删除。
+/// 左侧主机树：支持多级子分组、双击新建会话、编辑主机、移动分组与网盘同步入口。
 struct SidebarView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var selectedHostID: UUID?
 
     var body: some View {
         List {
@@ -19,18 +20,11 @@ struct SidebarView: View {
                 sessionRows(model.library.sessions(in: nil))
             }
 
-            ForEach(model.library.groups) { group in
-                Section(group.name) {
-                    sessionRows(model.library.sessions(in: group.id))
-                }
-                .contextMenu {
-                    Button("重命名分组") {
-                        model.renamingGroup = group
-                        model.groupNameDraft = group.name
-                        model.showGroupSheet = true
-                    }
-                    Button("删除分组", role: .destructive) {
-                        model.library.deleteGroup(id: group.id)
+            let rootGroups = model.library.childGroups(of: nil)
+            if !rootGroups.isEmpty {
+                Section("主机分组") {
+                    ForEach(rootGroups) { group in
+                        GroupTreeView(group: group, selectedHostID: $selectedHostID)
                     }
                 }
             }
@@ -38,18 +32,26 @@ struct SidebarView: View {
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom) {
             HStack {
-                Button("快速连接") { model.openQuickConnect() }
+                Button("添加主机") { model.openQuickConnect() }
                 Spacer()
                 Button {
                     model.showCloudSyncSheet = true
                 } label: {
-                    Image(systemName: "externaldrive.badge.icloud")
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "externaldrive.badge.icloud")
+                            .padding(.trailing, 4)
+                            .padding(.top, 2)
+                        if model.backupReminderReason != nil {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white, .red)
+                                .offset(x: 4, y: -3)
+                        }
+                    }
                 }
-                .help("网盘备份与同步")
+                .help(model.backupReminderReason ?? "网盘备份与同步（已是最新）")
                 Button("新建分组") {
-                    model.renamingGroup = nil
-                    model.groupNameDraft = ""
-                    model.showGroupSheet = true
+                    model.beginCreateGroup(parentID: nil)
                 }
             }
             .padding(8)
@@ -59,33 +61,140 @@ struct SidebarView: View {
     @ViewBuilder
     private func sessionRows(_ sessions: [SSHSession]) -> some View {
         if sessions.isEmpty {
-            Text("没有会话")
+            Text("没有主机")
                 .foregroundStyle(.secondary)
         } else {
             ForEach(sessions) { session in
-                Button {
-                    model.open(session)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(session.name)
-                        Text(session.displayTarget)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .buttonStyle(.plain)
-                .contextMenu {
-                    Button("打开") { model.open(session) }
-                    Button("编辑") { model.edit(session) }
-                    Menu("移动到") {
-                        Button("未分组") { model.library.moveSession(id: session.id, to: nil) }
-                        ForEach(model.library.groups) { group in
-                            Button(group.name) { model.library.moveSession(id: session.id, to: group.id) }
-                        }
-                    }
-                    Button("删除", role: .destructive) { model.deleteSession(session) }
+                HostRowView(session: session, selectedHostID: $selectedHostID)
+            }
+        }
+    }
+}
+
+/// 递归展示多级子分组与下属主机。
+private struct GroupTreeView: View {
+    @EnvironmentObject private var model: AppModel
+    let group: SessionGroup
+    @Binding var selectedHostID: UUID?
+    @State private var isExpanded = true
+
+    var body: some View {
+        let subGroups = model.library.childGroups(of: group.id)
+        let hosts = model.library.sessions(in: group.id)
+        let totalCount = model.library.totalSessionCount(in: group.id)
+
+        DisclosureGroup(isExpanded: $isExpanded) {
+            ForEach(subGroups) { child in
+                GroupTreeView(group: child, selectedHostID: $selectedHostID)
+            }
+            if hosts.isEmpty && subGroups.isEmpty {
+                Text("空分组")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(hosts) { session in
+                    HostRowView(session: session, selectedHostID: $selectedHostID)
                 }
             }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: isExpanded ? "folder.fill" : "folder")
+                    .foregroundStyle(.blue)
+                Text(group.name)
+                    .fontWeight(.medium)
+                Spacer()
+                if totalCount > 0 {
+                    Text("\(totalCount)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .contentShape(Rectangle())
+            .contextMenu {
+                Button("新建子分组") {
+                    isExpanded = true
+                    model.beginCreateGroup(parentID: group.id)
+                }
+                Button("在此分组添加主机") {
+                    isExpanded = true
+                    model.openQuickConnect(inGroup: group.id)
+                }
+                Divider()
+                Button("重命名分组") {
+                    model.beginRenameGroup(group)
+                }
+                Button("删除分组", role: .destructive) {
+                    model.library.deleteGroup(id: group.id)
+                }
+            }
+        }
+    }
+}
+
+/// 单条主机行：单击选中，双击新建独立会话。
+private struct HostRowView: View {
+    @EnvironmentObject private var model: AppModel
+    let session: SSHSession
+    @Binding var selectedHostID: UUID?
+
+    var body: some View {
+        let activeCount = model.activeSessionCount(for: session.id)
+        let isSelected = selectedHostID == session.id
+
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(session.name)
+                Text(session.displayTarget)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if activeCount > 0 {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(Color.green)
+                        .frame(width: 6, height: 6)
+                    Text("\(activeCount)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.secondary.opacity(0.12))
+                .clipShape(Capsule())
+                .help("当前已打开 \(activeCount) 个会话，双击可再开新会话")
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(isSelected ? Color.accentColor.opacity(0.18) : Color.clear)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
+        .help("双击新建会话")
+        .onTapGesture(count: 2) {
+            selectedHostID = session.id
+            model.openNewSession(for: session)
+        }
+        .onTapGesture(count: 1) {
+            selectedHostID = session.id
+        }
+        .contextMenu {
+            Button("新建会话") { model.openNewSession(for: session) }
+            Button("编辑主机") { model.edit(session) }
+            Menu("移动到分组") {
+                Button("未分组") { model.library.moveSession(id: session.id, to: nil) }
+                let options = model.library.flattenedGroups()
+                if !options.isEmpty {
+                    Divider()
+                    ForEach(options, id: \.group.id) { item in
+                        Button(item.path) {
+                            model.library.moveSession(id: session.id, to: item.group.id)
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button("删除主机", role: .destructive) { model.deleteSession(session) }
         }
     }
 }

@@ -12,6 +12,10 @@ struct CloudSyncView: View {
     @State private var baiduAccessToken = ""
     @State private var webDAVPassword = ""
     @State private var masterPassword = ""
+    @State private var showRevealedSecretsSheet = false
+    @State private var revealedMasterPassword: String?
+    @State private var revealedRecoveryKey: String?
+    @State private var copiedHint: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -23,6 +27,21 @@ struct CloudSyncView: View {
                     ProgressView()
                         .controlSize(.small)
                 }
+            }
+
+            if let reminder = model.backupReminderReason {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .foregroundStyle(.white, .red)
+                    Text(reminder)
+                        .font(.callout)
+                        .foregroundStyle(.primary)
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(Color.red.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
             }
 
             ScrollView {
@@ -60,7 +79,14 @@ struct CloudSyncView: View {
             }
         }
         .padding(24)
-        .frame(width: 580, height: 640)
+        .frame(width: 600, height: 680)
+        .sheet(isPresented: $showRevealedSecretsSheet, onDismiss: {
+            revealedMasterPassword = nil
+            revealedRecoveryKey = nil
+            copiedHint = nil
+        }) {
+            revealedSecretsSheet
+        }
     }
 
     private var accountSection: some View {
@@ -191,23 +217,33 @@ struct CloudSyncView: View {
 
     private var contentSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("2. 同步内容与证书文件")
+            Text("2. 同步内容（主机配置、证书与偏好）")
                 .font(.headline)
+
+            Text("将自动备份全部主机列表与分组（当前共 \(model.library.sessions.count) 台主机、\(model.library.groups.count) 个分组）。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
             Toggle("包含已信任的主机指纹（known_hosts）", isOn: $sync.config.includeKnownHosts)
                 .onChange(of: sync.config.includeKnownHosts) { _, _ in sync.saveConfig() }
 
-            Toggle("包含会话关联的私钥 / 证书文件", isOn: $sync.config.includeCertificateFiles)
+            Toggle("包含主机关联的私钥 / 证书文件", isOn: $sync.config.includeCertificateFiles)
                 .onChange(of: sync.config.includeCertificateFiles) { _, _ in sync.saveConfig() }
+
+            Toggle("包含本机 Keychain 中已保存的主机密码、私钥口令与大模型 API Key（加密同步）", isOn: $sync.config.includeCredentials)
+                .onChange(of: sync.config.includeCredentials) { _, _ in sync.saveConfig() }
+
+            Toggle("包含控制台主题、分栏布局、自定义命令与大模型配置", isOn: $sync.config.includeTerminalPreferences)
+                .onChange(of: sync.config.includeTerminalPreferences) { _, _ in sync.saveConfig() }
 
             if sync.config.includeCertificateFiles {
                 let referenced = referencedCertificatePaths
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("会话引用的私钥 / 证书（\(referenced.count) 个）")
+                    Text("主机引用的私钥 / 证书（\(referenced.count) 个）")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     if referenced.isEmpty {
-                        Text("当前会话库中没有配置私钥路径。")
+                        Text("当前主机库中没有配置私钥路径。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
@@ -261,39 +297,142 @@ struct CloudSyncView: View {
         }
     }
 
+    private var hasEffectiveMasterPassword: Bool {
+        !masterPassword.isEmpty || sync.hasSavedMasterPassword
+    }
+
     private var cryptoAndActionSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("3. 本地加密主密码与操作")
+            Text("3. 本地加密主密码与自动备份")
                 .font(.headline)
 
-            SecureField("输入加密 / 解密主密码（不保存、不上传）", text: $masterPassword)
+            HStack {
+                Circle()
+                    .fill(sync.hasSavedMasterPassword ? Color.green : Color.orange)
+                    .frame(width: 8, height: 8)
+                if sync.hasSavedMasterPassword {
+                    Text("已在本机 Keychain 保存主密码\(sync.hasRecoveryKey ? "与恢复密钥" : "")")
+                        .font(.callout)
+                    Spacer()
+                    Button("查看主密码 / 恢复密钥") {
+                        Task {
+                            if let secrets = await sync.authenticateAndRevealSecrets() {
+                                revealedMasterPassword = secrets.masterPassword
+                                revealedRecoveryKey = secrets.recoveryKey
+                                showRevealedSecretsSheet = true
+                            }
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(sync.isBusy)
+
+                    Button("清除主密码", role: .destructive) {
+                        sync.clearSavedMasterPassword()
+                    }
+                    .controlSize(.small)
+                    .disabled(sync.isBusy)
+                } else {
+                    Text("尚未保存本地加密主密码")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            HStack(spacing: 8) {
+                SecureField(
+                    sync.hasSavedMasterPassword
+                        ? "留空沿用已保存主密码，或输入新主密码 / 恢复密钥用于解密"
+                        : "设置主密码（或直接粘贴恢复密钥用于新机解密恢复）",
+                    text: $masterPassword
+                )
                 .textFieldStyle(.roundedBorder)
 
-            Text("上传前会在本机使用 AES-256-GCM 加密整个备份包（连接配置 + 证书文件），网盘仅存放密文。下载恢复后证书会自动保存到应用专属目录并收紧为 0600 权限。")
+                Button("保存主密码") {
+                    let entered = masterPassword
+                    let newRecovery = sync.saveMasterPassword(entered)
+                    masterPassword = ""
+                    if let newRecovery {
+                        revealedMasterPassword = entered
+                        revealedRecoveryKey = newRecovery
+                        showRevealedSecretsSheet = true
+                    }
+                    sync.scheduleAutoBackup(library: model.library, preferences: model.terminalPreferences)
+                }
+                .disabled(sync.isBusy || masterPassword.isEmpty)
+            }
+
+            HStack(spacing: 10) {
+                Toggle("主机配置或偏好变更时自动加密备份到云端（3 秒防抖）", isOn: $sync.config.autoBackupEnabled)
+                    .onChange(of: sync.config.autoBackupEnabled) { _, enabled in
+                        sync.saveConfig()
+                        if enabled {
+                            sync.scheduleAutoBackup(library: model.library, preferences: model.terminalPreferences)
+                        }
+                    }
+
+                Spacer()
+
+                if sync.hasSavedMasterPassword {
+                    Button("重新生成恢复密钥") {
+                        if let newKey = sync.regenerateRecoveryKey() {
+                            revealedMasterPassword = nil
+                            revealedRecoveryKey = newKey
+                            showRevealedSecretsSheet = true
+                            sync.scheduleAutoBackup(library: model.library, preferences: model.terminalPreferences)
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(sync.isBusy)
+                }
+            }
+
+            Text("备份使用双密钥信封（AES-256-GCM）加密：忘记主密码时，在上方输入框粘贴恢复密钥同样可以解密恢复。点击「查看主密码 / 恢复密钥」需通过本机触控 ID 或开机密码验证。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            HStack(spacing: 12) {
-                Button("加密并上传备份") {
+            HStack(spacing: 10) {
+                Button("立即加密上传") {
                     Task {
+                        let input = masterPassword.isEmpty ? nil : masterPassword
                         await sync.uploadBackup(
                             library: model.library,
-                            masterPassword: masterPassword
+                            preferences: model.terminalPreferences,
+                            masterPassword: input
                         )
+                        if !sync.isStatusError {
+                            masterPassword = ""
+                        }
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(sync.isBusy || masterPassword.isEmpty || !sync.isCurrentProviderReady)
+                .disabled(sync.isBusy || !hasEffectiveMasterPassword || !sync.isCurrentProviderReady)
 
-                Button("从网盘下载并恢复") {
+                Button("从网盘下载恢复") {
                     Task {
+                        let input = masterPassword.isEmpty ? nil : masterPassword
                         await sync.restoreBackup(
                             into: model.library,
-                            masterPassword: masterPassword
+                            preferences: model.terminalPreferences,
+                            masterPassword: input
                         )
+                        if !sync.isStatusError {
+                            masterPassword = ""
+                        }
                     }
                 }
-                .disabled(sync.isBusy || masterPassword.isEmpty || !sync.isCurrentProviderReady)
+                .disabled(sync.isBusy || !hasEffectiveMasterPassword || !sync.isCurrentProviderReady)
+
+                Spacer()
+
+                Button("导出本地加密文件…") {
+                    exportLocalBackup()
+                }
+                .disabled(sync.isBusy || !hasEffectiveMasterPassword)
+
+                Button("从本地文件恢复…") {
+                    importLocalBackup()
+                }
+                .disabled(sync.isBusy || !hasEffectiveMasterPassword)
             }
         }
     }
@@ -326,5 +465,111 @@ struct CloudSyncView: View {
                 sync.addExtraCertificate(path: url.path)
             }
         }
+    }
+
+    private func exportLocalBackup() {
+        let panel = NSSavePanel()
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = sync.config.backupFileName
+        panel.message = "选择保存加密备份文件的位置"
+        if panel.runModal() == .OK, let url = panel.url {
+            sync.exportEncryptedBackup(
+                to: url,
+                library: model.library,
+                preferences: model.terminalPreferences,
+                masterPassword: masterPassword.isEmpty ? nil : masterPassword
+            )
+        }
+    }
+
+    private func importLocalBackup() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.message = "选择加密备份文件（sshtools-backup.enc）"
+        if panel.runModal() == .OK, let url = panel.url {
+            sync.importEncryptedBackup(
+                from: url,
+                into: model.library,
+                preferences: model.terminalPreferences,
+                masterPassword: masterPassword.isEmpty ? nil : masterPassword
+            )
+        }
+    }
+
+    private var revealedSecretsSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("本机备份主密码与恢复密钥")
+                .font(.title3)
+
+            Text("请将恢复密钥妥善保存到密码管理器、备忘录或纸质留底。若日后忘记主密码，在新机器的密码框中直接粘贴恢复密钥即可解密云端备份。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if let mp = revealedMasterPassword, !mp.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("加密主密码")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Text(mp)
+                            .font(.system(.body, design: .monospaced))
+                            .textSelection(.enabled)
+                        Spacer()
+                        Button("复制") {
+                            copyToPasteboard(mp, label: "已复制加密主密码")
+                        }
+                        .controlSize(.small)
+                    }
+                    .padding(8)
+                    .background(Color.secondary.opacity(0.08))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+            }
+
+            if let rk = revealedRecoveryKey, !rk.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("一次性恢复密钥（忘记主密码时用于解锁备份）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Text(rk)
+                            .font(.system(.callout, design: .monospaced))
+                            .textSelection(.enabled)
+                        Spacer()
+                        Button("复制") {
+                            copyToPasteboard(rk, label: "已复制恢复密钥")
+                        }
+                        .controlSize(.small)
+                    }
+                    .padding(8)
+                    .background(Color.orange.opacity(0.1))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+            }
+
+            if let hint = copiedHint {
+                Text(hint)
+                    .font(.caption)
+                    .foregroundStyle(.green)
+            }
+
+            HStack {
+                Spacer()
+                Button("我已妥善保存") {
+                    showRevealedSecretsSheet = false
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 520)
+    }
+
+    private func copyToPasteboard(_ value: String, label: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        copiedHint = label
     }
 }

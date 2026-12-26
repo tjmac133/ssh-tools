@@ -76,16 +76,18 @@ struct SSHSession: Identifiable, Codable, Hashable {
     }
 }
 
-/// 会话分组。
+/// 主机分组（支持多级子分组）。
 struct SessionGroup: Identifiable, Codable, Hashable {
     var id: UUID
     var name: String
     var sortOrder: Int
+    var parentID: UUID?
 
-    init(id: UUID = UUID(), name: String, sortOrder: Int = 0) {
+    init(id: UUID = UUID(), name: String, sortOrder: Int = 0, parentID: UUID? = nil) {
         self.id = id
         self.name = name
         self.sortOrder = sortOrder
+        self.parentID = parentID
     }
 }
 

@@ -6,6 +6,12 @@ import NIOSSH
 /// 一个已打开标签对应的 SSH 会话：登录、终端、SFTP、断线提示。
 @MainActor
 final class SSHSessionController: ObservableObject, Identifiable {
+    enum AuxiliaryPanel: String, Equatable, CaseIterable {
+        case files
+        case hostMonitor
+        case commands
+    }
+
     enum Kind: Equatable {
         case ssh
         case local(shellPath: String, workingDirectory: String)
@@ -36,14 +42,12 @@ final class SSHSessionController: ObservableObject, Identifiable {
     @Published var editorText: String = ""
     @Published var editorDirty = false
     @Published var pendingOpenPath: String?
-    @Published var showFileBrowser = true
+    @Published var activePanel: AuxiliaryPanel? = .files
     @Published var followTerminalDirectory = true
     @Published var lastTerminalDirectory: String?
-    @Published var showHostMonitor = false
     @Published var hostMonitor: HostMonitorSnapshot?
     @Published var hostMonitorError: String?
     @Published var isCollectingHostMonitor = false
-    @Published var showCommandAssistant = false
     @Published var commandWarning: String?
     @Published var inlineCommandSuggestions: [CommandSnippet] = []
 
@@ -100,7 +104,7 @@ final class SSHSessionController: ObservableObject, Identifiable {
             authMethod: .password
         )
         self.tabTitle = localName
-        self.showFileBrowser = false
+        self.activePanel = nil
     }
 
     var isLocal: Bool {
@@ -175,7 +179,7 @@ final class SSHSessionController: ObservableObject, Identifiable {
             state = .connected
             bannerMessage = nil
             Task { await loadDirectory(currentDirectory) }
-            if showHostMonitor {
+            if activePanel == .hostMonitor {
                 startHostMonitorLoop()
             }
         } catch {
@@ -394,8 +398,32 @@ final class SSHSessionController: ObservableObject, Identifiable {
         pendingOpenPath = nil
     }
 
+    func selectPanel(_ panel: AuxiliaryPanel?) {
+        activePanel = panel
+        if panel == .hostMonitor {
+            startHostMonitorLoop()
+        } else {
+            hostMonitorTask?.cancel()
+            hostMonitorTask = nil
+        }
+    }
+
+    func togglePanel(_ panel: AuxiliaryPanel) {
+        if activePanel == panel {
+            selectPanel(nil)
+        } else {
+            selectPanel(panel)
+        }
+    }
+
+    func closePanel() {
+        selectPanel(nil)
+    }
+
     func collapseFileBrowser() {
-        showFileBrowser = false
+        if activePanel == .files {
+            selectPanel(nil)
+        }
     }
 
     func setFollowTerminalDirectory(_ enabled: Bool) {
@@ -440,13 +468,7 @@ final class SSHSessionController: ObservableObject, Identifiable {
     }
 
     func setShowHostMonitor(_ visible: Bool) {
-        showHostMonitor = visible
-        if visible {
-            startHostMonitorLoop()
-        } else {
-            hostMonitorTask?.cancel()
-            hostMonitorTask = nil
-        }
+        selectPanel(visible ? .hostMonitor : nil)
     }
 
     func refreshHostMonitor() {
@@ -581,7 +603,7 @@ final class SSHSessionController: ObservableObject, Identifiable {
         state = .connected
         bannerMessage = nil
         startPTY(client: client, generation: generation)
-        if showHostMonitor {
+        if activePanel == .hostMonitor {
             startHostMonitorLoop()
         }
     }

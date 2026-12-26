@@ -11,9 +11,14 @@ struct SessionEditorView: View {
     @StateObject private var probe = SSHConnectionProbe()
     let isCreating: Bool
     let onCancel: () -> Void
-    let onSave: (SSHSession, String?, String?) -> Void
+    let onSave: (SSHSession, String?, String?, Bool) -> Void
 
-    init(session: SSHSession, isCreating: Bool, onCancel: @escaping () -> Void, onSave: @escaping (SSHSession, String?, String?) -> Void) {
+    init(
+        session: SSHSession,
+        isCreating: Bool,
+        onCancel: @escaping () -> Void,
+        onSave: @escaping (SSHSession, String?, String?, Bool) -> Void
+    ) {
         _draft = State(initialValue: session)
         self.isCreating = isCreating
         self.onCancel = onCancel
@@ -22,7 +27,7 @@ struct SessionEditorView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(isCreating ? "新建会话" : "编辑会话")
+            Text(isCreating ? "添加主机" : "编辑主机")
                 .font(.title2)
 
             Form {
@@ -32,8 +37,8 @@ struct SessionEditorView: View {
                 TextField("用户名", text: $draft.username)
                 Picker("分组", selection: $draft.groupID) {
                     Text("未分组").tag(Optional<UUID>.none)
-                    ForEach(model.library.groups) { group in
-                        Text(group.name).tag(Optional(group.id))
+                    ForEach(model.library.flattenedGroups(), id: \.group.id) { item in
+                        Text(item.path).tag(Optional(item.group.id))
                     }
                 }
                 Picker("认证", selection: $draft.authMethod) {
@@ -90,9 +95,15 @@ struct SessionEditorView: View {
                     probe.cancel()
                     onCancel()
                 }
-                Button("保存并连接") {
+                Button("仅保存") {
                     probe.cancel()
-                    onSave(draft, password.isEmpty ? nil : password, passphrase.isEmpty ? nil : passphrase)
+                    onSave(draft, password.isEmpty ? nil : password, passphrase.isEmpty ? nil : passphrase, false)
+                }
+                .disabled(draft.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                          || draft.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("保存并新建会话") {
+                    probe.cancel()
+                    onSave(draft, password.isEmpty ? nil : password, passphrase.isEmpty ? nil : passphrase, true)
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(draft.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

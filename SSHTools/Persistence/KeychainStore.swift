@@ -15,6 +15,9 @@ enum KeychainStore {
         case baiduAccessToken
         case baiduRefreshToken
         case webDAVPassword
+        case backupMasterPassword
+        case backupRecoveryKey
+        case llmAPIKey
     }
 
     static func saveCloudSecret(_ secret: String, kind: CloudSecretKind) throws {

@@ -7,7 +7,7 @@ struct HostMonitorView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("主机状态")
+                Text("系统信息")
                     .font(.headline)
                 Spacer()
                 if controller.isCollectingHostMonitor {
@@ -19,11 +19,11 @@ struct HostMonitorView: View {
                 }
                 .disabled(!controller.isConnected)
                 Button {
-                    controller.setShowHostMonitor(false)
+                    controller.closePanel()
                 } label: {
                     Image(systemName: "sidebar.right")
                 }
-                .help("收起主机状态")
+                .help("收起系统信息")
             }
             .padding(8)
 
