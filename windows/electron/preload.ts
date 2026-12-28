@@ -138,22 +138,30 @@ const api = {
   onSessionData: (cb: (payload: { tabId: string; data: string }) => void) => {
     const listener = (_: unknown, payload: { tabId: string; data: string }) => cb(payload);
     ipcRenderer.on("session:data", listener);
-    return () => ipcRenderer.removeListener("session:data", listener);
+    return (): void => {
+      ipcRenderer.removeListener("session:data", listener);
+    };
   },
   onSessionState: (cb: (payload: { tabId: string; state: string; reason?: string; cwd?: string }) => void) => {
     const listener = (_: unknown, payload: { tabId: string; state: string; reason?: string; cwd?: string }) => cb(payload);
     ipcRenderer.on("session:state", listener);
-    return () => ipcRenderer.removeListener("session:state", listener);
+    return (): void => {
+      ipcRenderer.removeListener("session:state", listener);
+    };
   },
   onHostKeyPrompt: (cb: (payload: { tabId: string; prompt: HostKeyPrompt }) => void) => {
     const listener = (_: unknown, payload: { tabId: string; prompt: HostKeyPrompt }) => cb(payload);
     ipcRenderer.on("session:hostKeyPrompt", listener);
-    return () => ipcRenderer.removeListener("session:hostKeyPrompt", listener);
+    return (): void => {
+      ipcRenderer.removeListener("session:hostKeyPrompt", listener);
+    };
   },
   onCloudStatusChanged: (cb: (status: CloudStatusPayload) => void) => {
     const listener = (_: unknown, status: CloudStatusPayload) => cb(status);
     ipcRenderer.on("cloud:statusChanged", listener);
-    return () => ipcRenderer.removeListener("cloud:statusChanged", listener);
+    return (): void => {
+      ipcRenderer.removeListener("cloud:statusChanged", listener);
+    };
   },
   onTransferProgress: (
     cb: (payload: { tabId: string; action: string; fileName: string; done: number; total: number }) => void
@@ -163,7 +171,9 @@ const api = {
       payload: { tabId: string; action: string; fileName: string; done: number; total: number }
     ) => cb(payload);
     ipcRenderer.on("session:transferProgress", listener);
-    return () => ipcRenderer.removeListener("session:transferProgress", listener);
+    return (): void => {
+      ipcRenderer.removeListener("session:transferProgress", listener);
+    };
   }
 };
 
