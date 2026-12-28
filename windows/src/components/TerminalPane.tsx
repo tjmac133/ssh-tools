@@ -42,6 +42,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
 
   const [warning, setWarning] = React.useState<string | null>(null);
   const [suggestions, setSuggestions] = React.useState<CommandSnippet[]>([]);
+  const [contextMenu, setContextMenu] = React.useState<{ x: number; y: number; hasSelection: boolean } | null>(null);
 
   prefsRef.current = preferences;
   snippetsRef.current = allSnippets;
@@ -100,6 +101,26 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     const sendToSession = (data: string) => {
       window.sshTools.writeTerminal(tabId, data);
     };
+
+    // 支持 Ctrl+Shift+C 复制选区、Ctrl+Shift+V 粘贴剪贴板
+    term.attachCustomKeyEventHandler((ev) => {
+      if (ev.type === "keydown" && ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === "c") {
+        if (term.hasSelection()) {
+          navigator.clipboard.writeText(term.getSelection()).catch(() => {});
+        }
+        return false;
+      }
+      if (ev.type === "keydown" && ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === "v") {
+        navigator.clipboard
+          .readText()
+          .then((text) => {
+            if (text) sendToSession(text);
+          })
+          .catch(() => {});
+        return false;
+      }
+      return true;
+    });
 
     onRegisterWriter(tabId, (text: string) => {
       if (text.endsWith("\r") || text.endsWith("\n")) {
@@ -170,7 +191,16 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     });
     resizeObserver.observe(el);
 
+    const closeMenu = () => setContextMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setContextMenu(null);
+    };
+    window.addEventListener("click", closeMenu);
+    window.addEventListener("keydown", onKeyDown);
+
     return () => {
+      window.removeEventListener("click", closeMenu);
+      window.removeEventListener("keydown", onKeyDown);
       unsubData();
       resizeObserver.disconnect();
       term.dispose();
@@ -228,6 +258,50 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     }
     inputBufferRef.current = snippet.command;
     refreshAdvisories();
+    termRef.current?.focus();
+  };
+
+  const handleContextMenu: React.MouseEventHandler<HTMLDivElement> = (e) => {
+    e.preventDefault();
+    const term = termRef.current;
+    setContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      hasSelection: Boolean(term?.hasSelection())
+    });
+  };
+
+  const handleCopySelection = () => {
+    const term = termRef.current;
+    if (term?.hasSelection()) {
+      navigator.clipboard.writeText(term.getSelection()).catch(() => {});
+    }
+    setContextMenu(null);
+    term?.focus();
+  };
+
+  const handlePasteClipboard = async () => {
+    setContextMenu(null);
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) {
+        window.sshTools.writeTerminal(tabId, text);
+      }
+    } catch {
+      // ignore clipboard read failure
+    }
+    termRef.current?.focus();
+  };
+
+  const handleSelectAll = () => {
+    termRef.current?.selectAll();
+    setContextMenu(null);
+  };
+
+  const handleClear = () => {
+    termRef.current?.clear();
+    window.sshTools.writeTerminal(tabId, "\x0c");
+    setContextMenu(null);
     termRef.current?.focus();
   };
 
@@ -291,6 +365,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
 
       <div
         ref={containerRef}
+        onContextMenu={handleContextMenu}
         style={{
           flex: 1,
           minHeight: 0,
@@ -299,6 +374,52 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           background: (TERMINAL_THEMES.find((t) => t.id === preferences.selectedThemeID) ?? TERMINAL_THEMES[0]).background
         }}
       />
+
+      {contextMenu && (
+        <div
+          style={{
+            position: "fixed",
+            left: contextMenu.x,
+            top: contextMenu.y,
+            minWidth: 140,
+            background: "var(--bg-panel)",
+            border: "1px solid var(--border)",
+            borderRadius: 8,
+            padding: 4,
+            boxShadow: "0 12px 28px rgba(0,0,0,0.45)",
+            zIndex: 200,
+            display: "flex",
+            flexDirection: "column",
+            gap: 2
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            className="ghost"
+            style={{ justifyContent: "space-between", width: "100%" }}
+            disabled={!contextMenu.hasSelection}
+            onClick={handleCopySelection}
+          >
+            <span>复制</span>
+            <span style={{ fontSize: 10, color: "var(--text-secondary)" }}>Ctrl+Shift+C</span>
+          </button>
+          <button
+            className="ghost"
+            style={{ justifyContent: "space-between", width: "100%" }}
+            onClick={handlePasteClipboard}
+          >
+            <span>粘贴</span>
+            <span style={{ fontSize: 10, color: "var(--text-secondary)" }}>Ctrl+Shift+V</span>
+          </button>
+          <div style={{ height: 1, background: "var(--border)", margin: "2px 4px" }} />
+          <button className="ghost" style={{ justifyContent: "flex-start", width: "100%" }} onClick={handleSelectAll}>
+            全选
+          </button>
+          <button className="ghost" style={{ justifyContent: "flex-start", width: "100%" }} onClick={handleClear}>
+            清屏
+          </button>
+        </div>
+      )}
     </div>
   );
 };

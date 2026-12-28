@@ -11,6 +11,7 @@ export interface SSHSession {
   privateKeyPath?: string | null;
   rememberPassword: boolean;
   rememberPassphrase: boolean;
+  enableX11Forwarding?: boolean;
   updatedAt: string;
 }
 

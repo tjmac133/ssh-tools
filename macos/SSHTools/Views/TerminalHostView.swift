@@ -13,7 +13,7 @@ struct TerminalHostView: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> TerminalView {
-        let terminal = TerminalView(frame: .zero)
+        let terminal = ContextMenuTerminalView(frame: .zero)
         terminal.terminalDelegate = context.coordinator
         context.coordinator.terminal = terminal
         controller.terminalSink = context.coordinator
@@ -133,5 +133,55 @@ struct TerminalHostView: NSViewRepresentable {
         func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
 
         func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+    }
+}
+
+/// 为 SwiftTerm 终端提供右键菜单：复制选中内容、粘贴、全选、清屏。
+private final class ContextMenuTerminalView: TerminalView {
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu(title: "终端")
+        menu.autoenablesItems = false
+
+        let hasSelection = selection?.active == true && !(selection?.getSelectedText().isEmpty ?? true)
+        let copyItem = NSMenuItem(title: "复制", action: #selector(handleCopy(_:)), keyEquivalent: "c")
+        copyItem.target = self
+        copyItem.isEnabled = hasSelection
+        menu.addItem(copyItem)
+
+        let hasClipboardText = !(NSPasteboard.general.string(forType: .string)?.isEmpty ?? true)
+        let pasteItem = NSMenuItem(title: "粘贴", action: #selector(handlePaste(_:)), keyEquivalent: "v")
+        pasteItem.target = self
+        pasteItem.isEnabled = hasClipboardText
+        menu.addItem(pasteItem)
+
+        menu.addItem(.separator())
+
+        let selectAllItem = NSMenuItem(title: "全选", action: #selector(handleSelectAll(_:)), keyEquivalent: "a")
+        selectAllItem.target = self
+        menu.addItem(selectAllItem)
+
+        let clearItem = NSMenuItem(title: "清屏", action: #selector(handleClear(_:)), keyEquivalent: "k")
+        clearItem.target = self
+        menu.addItem(clearItem)
+
+        return menu
+    }
+
+    @objc private func handleCopy(_ sender: Any?) {
+        copy(self)
+    }
+
+    @objc private func handlePaste(_ sender: Any?) {
+        window?.makeFirstResponder(self)
+        paste(self)
+    }
+
+    @objc private func handleSelectAll(_ sender: Any?) {
+        selectAll(self)
+    }
+
+    @objc private func handleClear(_ sender: Any?) {
+        let bytes: [UInt8] = [0x0C] // Ctrl+L
+        terminalDelegate?.send(source: self, data: bytes[...])
     }
 }

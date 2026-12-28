@@ -14,16 +14,22 @@ final class LocalTerminalProcess: @unchecked Sendable {
     private let onExit: @Sendable (Int32) -> Void
 
     let shellPath: String
+    let arguments: [String]
     let workingDirectory: String
+    let extraEnvironment: [String: String]
 
     init(
         shellPath: String? = nil,
+        arguments: [String] = [],
         workingDirectory: String = NSHomeDirectory(),
+        extraEnvironment: [String: String] = [:],
         onOutput: @escaping @Sendable ([UInt8]) -> Void,
         onExit: @escaping @Sendable (Int32) -> Void
     ) {
         self.shellPath = shellPath ?? Self.defaultShell()
+        self.arguments = arguments
         self.workingDirectory = workingDirectory
+        self.extraEnvironment = extraEnvironment
         self.onOutput = onOutput
         self.onExit = onExit
     }
@@ -42,9 +48,7 @@ final class LocalTerminalProcess: @unchecked Sendable {
 
         // 在 fork 之前准备好所有 C 字符串参数，确保子进程只调用 async-signal-safe 接口。
         let shellName = URL(fileURLWithPath: shellPath).lastPathComponent
-        let loginArg0 = "-\(shellName)"
         let cShell = strdup(shellPath)
-        let cArg0 = strdup(loginArg0)
         let cDir = strdup((workingDirectory as NSString).expandingTildeInPath)
 
         var envDict = ProcessInfo.processInfo.environment
@@ -59,16 +63,23 @@ final class LocalTerminalProcess: @unchecked Sendable {
         if envDict["LANG"] == nil {
             envDict["LANG"] = "zh_CN.UTF-8"
         }
+        for (k, v) in extraEnvironment {
+            envDict[k] = v
+        }
         let envStrings = envDict.map { "\($0.key)=\($0.value)" }
         var cEnv: [UnsafeMutablePointer<CChar>?] = envStrings.map { strdup($0) }
         cEnv.append(nil)
 
-        var cArgv: [UnsafeMutablePointer<CChar>?] = [cArg0, nil]
+        let argvStrings: [String] = arguments.isEmpty ? ["-\(shellName)"] : ([shellPath] + arguments)
+        var cArgv: [UnsafeMutablePointer<CChar>?] = argvStrings.map { strdup($0) }
+        cArgv.append(nil)
 
         defer {
             free(cShell)
-            free(cArg0)
             free(cDir)
+            for ptr in cArgv where ptr != nil {
+                free(ptr)
+            }
             for ptr in cEnv where ptr != nil {
                 free(ptr)
             }

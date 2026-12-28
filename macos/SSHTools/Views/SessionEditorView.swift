@@ -66,6 +66,8 @@ struct SessionEditorView: View {
                     SecureField("密码（可选，连接时也可再输入）", text: $password)
                     Toggle("把密码存入 Keychain", isOn: $draft.rememberPassword)
                 }
+
+                Toggle("启用 X11 图形转发（远端图形在本地显示，需安装 XQuartz）", isOn: $draft.enableX11Forwarding)
             }
 
             if let result = probe.resultMessage {

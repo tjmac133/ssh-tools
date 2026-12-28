@@ -75,6 +75,14 @@ export const FileBrowserPanel: React.FC<FileBrowserPanelProps> = ({
     }
   }, [tabId, currentDirectory, isConnected]);
 
+  useEffect(() => {
+    return window.sshTools.onTransferProgress(({ tabId: incomingId, action, fileName, done, total }) => {
+      if (incomingId !== tabId) return;
+      const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+      setStatus(`${action} ${fileName}：${pct}%（${formatBytes(done)} / ${formatBytes(total)}）`);
+    });
+  }, [tabId]);
+
   const goParent = () => {
     onToggleFollow(false);
     if (isLocal) {

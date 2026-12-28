@@ -77,21 +77,117 @@ actor SFTPService {
         }
     }
 
-    func upload(localURL: URL, remotePath: String) async throws {
-        let data = try Data(contentsOf: localURL)
-        var buffer = ByteBufferAllocator().buffer(capacity: data.count)
-        buffer.writeBytes(data)
-        let payload = buffer
-        try await client.withFile(filePath: remotePath, flags: [.write, .create, .truncate]) { file in
-            try await file.write(payload)
+    func upload(
+        localURL: URL,
+        remotePath: String,
+        onProgress: (@Sendable (UInt64, UInt64, Bool) -> Void)? = nil
+    ) async throws {
+        let attrs = try FileManager.default.attributesOfItem(atPath: localURL.path)
+        let totalSize = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+        let partPath = "\(remotePath).sshtools.part"
+        let chunkSize = 256 * 1024
+
+        // 检查远端是否存在未完成的临时分片文件，满足条件则自动从断点续传。
+        var offset: UInt64 = 0
+        var resumed = false
+        if totalSize > 0,
+           let partAttrs = try? await client.getAttributes(at: partPath),
+           let existingSize = partAttrs.size,
+           existingSize > 0,
+           existingSize < totalSize {
+            offset = existingSize
+            resumed = true
         }
+
+        let handle = try FileHandle(forReadingFrom: localURL)
+        defer { try? handle.close() }
+        if offset > 0 {
+            try handle.seek(toOffset: offset)
+        }
+
+        let openFlags: SFTPOpenFileFlags = resumed ? [.write, .create] : [.write, .create, .truncate]
+        try await client.withFile(filePath: partPath, flags: openFlags) { file in
+            onProgress?(offset, totalSize, resumed)
+            if totalSize == 0 {
+                return
+            }
+            while offset < totalSize {
+                if Task.isCancelled { throw CancellationError() }
+                guard let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty else {
+                    break
+                }
+                var buffer = ByteBufferAllocator().buffer(capacity: chunk.count)
+                buffer.writeBytes(chunk)
+                let payload = buffer
+                try await file.write(payload, at: offset)
+                offset += UInt64(chunk.count)
+                onProgress?(offset, totalSize, resumed)
+            }
+        }
+
+        // 传输完成后原子替换为最终目标文件。
+        if (try? await client.getAttributes(at: remotePath)) != nil {
+            try? await client.remove(at: remotePath)
+        }
+        try await client.rename(at: partPath, to: remotePath)
     }
 
-    func download(remotePath: String, localURL: URL) async throws {
-        let buffer = try await client.withFile(filePath: remotePath, flags: .read) { file in
-            try await file.readAll()
+    func download(
+        remotePath: String,
+        localURL: URL,
+        onProgress: (@Sendable (UInt64, UInt64, Bool) -> Void)? = nil
+    ) async throws {
+        let remoteAttrs = try await client.getAttributes(at: remotePath)
+        let totalSize = remoteAttrs.size ?? 0
+        let partURL = URL(fileURLWithPath: "\(localURL.path).sshtools.part")
+        let chunkSize: UInt32 = 256 * 1024
+
+        var offset: UInt64 = 0
+        var resumed = false
+        if totalSize > 0,
+           FileManager.default.fileExists(atPath: partURL.path),
+           let localAttrs = try? FileManager.default.attributesOfItem(atPath: partURL.path),
+           let existingSize = (localAttrs[.size] as? NSNumber)?.uint64Value,
+           existingSize > 0,
+           existingSize < totalSize {
+            offset = existingSize
+            resumed = true
+        } else {
+            FileManager.default.createFile(atPath: partURL.path, contents: nil)
         }
-        try Data(buffer.readableBytesView).write(to: localURL, options: .atomic)
+
+        let handle = try FileHandle(forWritingTo: partURL)
+        defer { try? handle.close() }
+        if resumed {
+            try handle.seek(toOffset: offset)
+        } else {
+            try handle.truncate(atOffset: 0)
+        }
+
+        try await client.withFile(filePath: remotePath, flags: .read) { file in
+            onProgress?(offset, totalSize, resumed)
+            while true {
+                if Task.isCancelled { throw CancellationError() }
+                let buffer = try await file.read(from: offset, length: chunkSize)
+                let readable = buffer.readableBytes
+                if readable == 0 {
+                    break
+                }
+                let data = Data(buffer.readableBytesView)
+                try handle.write(contentsOf: data)
+                offset += UInt64(readable)
+                onProgress?(offset, max(totalSize, offset), resumed)
+                if totalSize > 0 && offset >= totalSize {
+                    break
+                }
+            }
+        }
+
+        try handle.synchronize()
+        if FileManager.default.fileExists(atPath: localURL.path) {
+            try FileManager.default.removeItem(at: localURL)
+        }
+        try FileManager.default.moveItem(at: partURL, to: localURL)
     }
 
     func exists(_ path: String) async -> Bool {

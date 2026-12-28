@@ -64,6 +64,7 @@ final class SSHSessionController: ObservableObject, Identifiable {
     private var connectTask: Task<Void, Never>?
     private var ptyTask: Task<Void, Never>?
     private var hostMonitorTask: Task<Void, Never>?
+    private var keepAliveTask: Task<Void, Never>?
     private var pendingPassword: String?
     private var pendingPassphrase: String?
     private var rememberPasswordChoice = false
@@ -198,6 +199,8 @@ final class SSHSessionController: ObservableObject, Identifiable {
         ptyTask = nil
         hostMonitorTask?.cancel()
         hostMonitorTask = nil
+        keepAliveTask?.cancel()
+        keepAliveTask = nil
         stopStdinPipeline()
         outputHighlighter.reset()
         clearCommandTracking()
@@ -602,9 +605,106 @@ final class SSHSessionController: ObservableObject, Identifiable {
 
         state = .connected
         bannerMessage = nil
-        startPTY(client: client, generation: generation)
+        if session.enableX11Forwarding {
+            startX11Terminal(generation: generation)
+        } else {
+            startPTY(client: client, generation: generation)
+        }
+        startKeepAliveLoop(generation: generation)
         if activePanel == .hostMonitor {
             startHostMonitorLoop()
+        }
+    }
+
+    /// 启用 X11 图形转发时，通过系统原生 `ssh -Y` 承载交互终端，完美兼容 XQuartz 与 xauth。
+    private func startX11Terminal(generation: UInt64) {
+        var args = [
+            "-Y",
+            "-C",
+            "-o", "ServerAliveInterval=25",
+            "-o", "ServerAliveCountMax=6",
+            "-o", "StrictHostKeyChecking=accept-new",
+            "-p", String(session.port)
+        ]
+        if session.authMethod.usesPrivateKey,
+           let rawKey = session.privateKeyPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawKey.isEmpty {
+            args.append(contentsOf: ["-i", (rawKey as NSString).expandingTildeInPath])
+        }
+        args.append("\(session.username)@\(session.host)")
+
+        var extraEnv: [String: String] = [:]
+        if let detectedDisplay = Self.resolveLocalX11Display() {
+            extraEnv["DISPLAY"] = detectedDisplay
+        } else {
+            bannerMessage = "已开启 X11 转发，未检测到本机 XQuartz（请先安装并启动 XQuartz）。"
+        }
+
+        let process = LocalTerminalProcess(
+            shellPath: "/usr/bin/ssh",
+            arguments: args,
+            workingDirectory: NSHomeDirectory(),
+            extraEnvironment: extraEnv,
+            onOutput: { [weak self] bytes in
+                Task { @MainActor [weak self] in
+                    guard let self, self.connectionGeneration == generation else { return }
+                    self.feedTerminal(bytes)
+                }
+            },
+            onExit: { [weak self] exitCode in
+                Task { @MainActor [weak self] in
+                    guard let self, self.connectionGeneration == generation else { return }
+                    self.localProcess = nil
+                    self.handleRemoteDisconnect(
+                        reason: "X11 终端通道已断开（退出码 \(exitCode)）。",
+                        generation: generation
+                    )
+                }
+            }
+        )
+
+        do {
+            try process.start(cols: lastCols, rows: lastRows)
+            localProcess = process
+        } catch {
+            bannerMessage = "无法启动 X11 终端，已回退普通终端：\(SSHConnector.describe(error))"
+            if let client {
+                startPTY(client: client, generation: generation)
+            }
+        }
+    }
+
+    /// 查找本机 XQuartz 的 DISPLAY socket（Finder 启动的 .app 常未继承 DISPLAY）。
+    private static func resolveLocalX11Display() -> String? {
+        if let existing = ProcessInfo.processInfo.environment["DISPLAY"], !existing.isEmpty {
+            return existing
+        }
+        let tmpDir = "/private/tmp"
+        if let entries = try? FileManager.default.contentsOfDirectory(atPath: tmpDir) {
+            for entry in entries where entry.hasPrefix("com.apple.launchd.") {
+                let candidate = "\(tmpDir)/\(entry)/org.xquartz:0"
+                if FileManager.default.fileExists(atPath: candidate) {
+                    return candidate
+                }
+            }
+        }
+        if FileManager.default.fileExists(atPath: "/tmp/.X11-unix/X0") {
+            return ":0"
+        }
+        return nil
+    }
+
+    /// 每 25 秒通过 SFTP 子通道发送一次轻量保活请求，防止服务端或 NAT/防火墙空闲断开连接。
+    private func startKeepAliveLoop(generation: UInt64) {
+        keepAliveTask?.cancel()
+        keepAliveTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(25))
+                if Task.isCancelled { break }
+                guard let self, self.connectionGeneration == generation, self.isConnected else { break }
+                guard let sftp = self.sftp else { continue }
+                _ = try? await sftp.realPath(".")
+            }
         }
     }
 
@@ -685,6 +785,8 @@ final class SSHSessionController: ObservableObject, Identifiable {
         stopStdinPipeline()
         hostMonitorTask?.cancel()
         hostMonitorTask = nil
+        keepAliveTask?.cancel()
+        keepAliveTask = nil
         state = .disconnected(reason)
         bannerMessage = reason
         fileError = reason
@@ -786,14 +888,25 @@ final class SSHSessionController: ObservableObject, Identifiable {
             }
         }
         let remotePath = RemotePath.join(currentDirectory, localURL.lastPathComponent)
-        transferStatus = "正在上传 \(localURL.lastPathComponent)…"
+        let fileName = localURL.lastPathComponent
+        transferStatus = "正在上传 \(fileName)…"
         do {
-            try await sftp.upload(localURL: localURL, remotePath: remotePath)
-            transferStatus = "已上传 \(localURL.lastPathComponent)"
+            try await sftp.upload(localURL: localURL, remotePath: remotePath) { [weak self] done, total, resumed in
+                let text = Self.formatTransferProgress(
+                    action: resumed ? "续传上传" : "正在上传",
+                    name: fileName,
+                    done: done,
+                    total: total
+                )
+                Task { @MainActor [weak self] in
+                    self?.transferStatus = text
+                }
+            }
+            transferStatus = "已上传 \(fileName)"
             await loadDirectory(currentDirectory)
         } catch {
             transferStatus = nil
-            fileError = "上传失败：\(SSHConnector.describe(error))"
+            fileError = "上传中断（已保留断点，重连后再次上传可续传）：\(SSHConnector.describe(error))"
         }
     }
 
@@ -814,14 +927,40 @@ final class SSHSessionController: ObservableObject, Identifiable {
                 localURL.stopAccessingSecurityScopedResource()
             }
         }
-        transferStatus = "正在下载 \(item.name)…"
+        let fileName = item.name
+        transferStatus = "正在下载 \(fileName)…"
         do {
-            try await sftp.download(remotePath: item.path, localURL: localURL)
+            try await sftp.download(remotePath: item.path, localURL: localURL) { [weak self] done, total, resumed in
+                let text = Self.formatTransferProgress(
+                    action: resumed ? "续传下载" : "正在下载",
+                    name: fileName,
+                    done: done,
+                    total: total
+                )
+                Task { @MainActor [weak self] in
+                    self?.transferStatus = text
+                }
+            }
             transferStatus = "已下载到 \(localURL.path)"
         } catch {
             transferStatus = nil
-            fileError = "下载失败：\(SSHConnector.describe(error))"
+            fileError = "下载中断（已保留断点，再次下载到同一位置可续传）：\(SSHConnector.describe(error))"
         }
+    }
+
+    nonisolated private static func formatTransferProgress(
+        action: String,
+        name: String,
+        done: UInt64,
+        total: UInt64
+    ) -> String {
+        let doneText = ByteCountFormatter.string(fromByteCount: Int64(done), countStyle: .file)
+        guard total > 0 else {
+            return "\(action) \(name)（\(doneText)）"
+        }
+        let percent = min(100, Int((Double(done) / Double(total)) * 100))
+        let totalText = ByteCountFormatter.string(fromByteCount: Int64(total), countStyle: .file)
+        return "\(action) \(name)：\(percent)%（\(doneText) / \(totalText)）"
     }
 
     private func resolvePasswordIfNeeded() async throws -> String? {

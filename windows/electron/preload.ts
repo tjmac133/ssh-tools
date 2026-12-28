@@ -154,6 +154,16 @@ const api = {
     const listener = (_: unknown, status: CloudStatusPayload) => cb(status);
     ipcRenderer.on("cloud:statusChanged", listener);
     return () => ipcRenderer.removeListener("cloud:statusChanged", listener);
+  },
+  onTransferProgress: (
+    cb: (payload: { tabId: string; action: string; fileName: string; done: number; total: number }) => void
+  ) => {
+    const listener = (
+      _: unknown,
+      payload: { tabId: string; action: string; fileName: string; done: number; total: number }
+    ) => cb(payload);
+    ipcRenderer.on("session:transferProgress", listener);
+    return () => ipcRenderer.removeListener("session:transferProgress", listener);
   }
 };
 

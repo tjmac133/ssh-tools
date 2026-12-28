@@ -43,6 +43,8 @@ struct SSHSession: Identifiable, Codable, Hashable {
     var rememberPassword: Bool
     /// 是否把私钥口令写入 Keychain。
     var rememberPassphrase: Bool
+    /// 是否启用 X11 图形转发（远端图形界面在本地 XQuartz 显示）。
+    var enableX11Forwarding: Bool
     var updatedAt: Date
 
     init(
@@ -56,6 +58,7 @@ struct SSHSession: Identifiable, Codable, Hashable {
         privateKeyPath: String? = nil,
         rememberPassword: Bool = false,
         rememberPassphrase: Bool = false,
+        enableX11Forwarding: Bool = false,
         updatedAt: Date = Date()
     ) {
         self.id = id
@@ -68,7 +71,24 @@ struct SSHSession: Identifiable, Codable, Hashable {
         self.privateKeyPath = privateKeyPath
         self.rememberPassword = rememberPassword
         self.rememberPassphrase = rememberPassphrase
+        self.enableX11Forwarding = enableX11Forwarding
         self.updatedAt = updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.groupID = try container.decodeIfPresent(UUID.self, forKey: .groupID)
+        self.host = try container.decode(String.self, forKey: .host)
+        self.port = try container.decode(Int.self, forKey: .port)
+        self.username = try container.decode(String.self, forKey: .username)
+        self.authMethod = try container.decode(AuthMethod.self, forKey: .authMethod)
+        self.privateKeyPath = try container.decodeIfPresent(String.self, forKey: .privateKeyPath)
+        self.rememberPassword = try container.decodeIfPresent(Bool.self, forKey: .rememberPassword) ?? false
+        self.rememberPassphrase = try container.decodeIfPresent(Bool.self, forKey: .rememberPassphrase) ?? false
+        self.enableX11Forwarding = try container.decodeIfPresent(Bool.self, forKey: .enableX11Forwarding) ?? false
+        self.updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
     }
 
     var displayTarget: String {

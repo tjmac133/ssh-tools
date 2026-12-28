@@ -160,6 +160,20 @@ export const HostEditorModal: React.FC<HostEditorModalProps> = ({
               </div>
             </div>
           )}
+
+          <div className="form-row">
+            <span className="form-label">图形转发</span>
+            <div className="form-control">
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, paddingTop: 5 }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft.enableX11Forwarding)}
+                  onChange={(e) => setDraft({ ...draft, enableX11Forwarding: e.target.checked })}
+                />
+                启用 X11 图形转发（远端图形在本地显示，需运行 VcXsrv / Xming）
+              </label>
+            </div>
+          </div>
         </div>
 
         {testResult && (

@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import fs from "fs";
+import net from "net";
 import os from "os";
 import path from "path";
 import { Client, ClientChannel, SFTPWrapper } from "ssh2";
@@ -172,10 +173,32 @@ export class SessionManager {
       sftp.realpath(".", (err, absPath) => resolve(err || !absPath ? "." : absPath));
     });
 
-    // 打开 PTY Shell
+    // 若开启 X11 图形转发，监听远端 x11 通道并转发到本机 X11 Server（如 VcXsrv / Xming / WSLg）
+    if (session.enableX11Forwarding) {
+      const target = this.resolveWindowsX11Target();
+      client.on("x11", (_info, accept, reject) => {
+        const x11Socket = net.connect(target.port, target.host);
+        x11Socket.on("connect", () => {
+          const channel = accept();
+          channel.pipe(x11Socket).pipe(channel);
+          channel.on("close", () => x11Socket.destroy());
+          x11Socket.on("close", () => channel.close());
+        });
+        x11Socket.on("error", () => {
+          try { reject(); } catch { /* ignore */ }
+        });
+      });
+    }
+
+    // 打开 PTY Shell（按配置请求 x11 转发）
     const shell = await new Promise<ClientChannel>((resolve, reject) => {
       client.shell(
-        { term: "xterm-256color", cols: Math.max(cols, 20), rows: Math.max(rows, 8) },
+        {
+          term: "xterm-256color",
+          cols: Math.max(cols, 20),
+          rows: Math.max(rows, 8),
+          ...(session.enableX11Forwarding ? { x11: true } : {})
+        } as any,
         (err, stream) => {
           if (err) reject(err);
           else resolve(stream);
@@ -394,22 +417,109 @@ export class SessionManager {
       fs.copyFileSync(localPath, path.join(remoteDir, fileName));
       return;
     }
+
+    const sftp = live.sftp!;
     const remotePath = remoteDir === "/" ? `/${fileName}` : `${remoteDir}/${fileName}`;
+    const partPath = `${remotePath}.sshtools.part`;
+    const totalSize = fs.statSync(localPath).size;
+    const chunkSize = 256 * 1024;
+
+    // 检查远端 .part 文件实现断点续传
+    let offset = 0;
+    let resumed = false;
+    if (totalSize > 0) {
+      const partStat = await new Promise<any | null>((resolve) => {
+        sftp.stat(partPath, (err, st) => resolve(err ? null : st));
+      });
+      if (partStat && partStat.size > 0 && partStat.size < totalSize) {
+        offset = partStat.size;
+        resumed = true;
+      }
+    }
+
+    const flags = resumed ? "r+" : "w";
+    const remoteHandle = await new Promise<Buffer>((resolve, reject) => {
+      sftp.open(partPath, flags, (err, handle) => (err ? reject(err) : resolve(handle)));
+    });
+    const localFD = fs.openSync(localPath, "r");
+
+    try {
+      const buf = Buffer.allocUnsafe(chunkSize);
+      this.emit("session:transferProgress", { tabId, action: resumed ? "续传上传" : "正在上传", fileName, done: offset, total: totalSize });
+      while (offset < totalSize) {
+        const bytesRead = fs.readSync(localFD, buf, 0, Math.min(chunkSize, totalSize - offset), offset);
+        if (bytesRead <= 0) break;
+        await new Promise<void>((resolve, reject) => {
+          sftp.write(remoteHandle, buf, 0, bytesRead, offset, (err) => (err ? reject(err) : resolve()));
+        });
+        offset += bytesRead;
+        this.emit("session:transferProgress", { tabId, action: resumed ? "续传上传" : "正在上传", fileName, done: offset, total: totalSize });
+      }
+    } finally {
+      fs.closeSync(localFD);
+      await new Promise<void>((resolve) => sftp.close(remoteHandle, () => resolve()));
+    }
+
+    await new Promise<void>((resolve) => sftp.unlink(remotePath, () => resolve()));
     await new Promise<void>((resolve, reject) => {
-      live.sftp!.fastPut(localPath, remotePath, (err) => (err ? reject(err) : resolve()));
+      sftp.rename(partPath, remotePath, (err) => (err ? reject(err) : resolve()));
     });
   }
 
   async downloadFile(tabId: string, remotePath: string, localPath: string): Promise<void> {
     const live = this.sessions.get(tabId);
     if (!live) throw new Error("当前会话尚未连接。");
+    const fileName = path.basename(remotePath);
     if (live.isLocal) {
       fs.copyFileSync(remotePath, localPath);
       return;
     }
-    await new Promise<void>((resolve, reject) => {
-      live.sftp!.fastGet(remotePath, localPath, (err) => (err ? reject(err) : resolve()));
+
+    const sftp = live.sftp!;
+    const remoteStat = await new Promise<any>((resolve, reject) => {
+      sftp.stat(remotePath, (err, st) => (err ? reject(err) : resolve(st)));
     });
+    const totalSize: number = remoteStat?.size ?? 0;
+    const partPath = `${localPath}.sshtools.part`;
+    const chunkSize = 256 * 1024;
+
+    let offset = 0;
+    let resumed = false;
+    if (totalSize > 0 && fs.existsSync(partPath)) {
+      const localSize = fs.statSync(partPath).size;
+      if (localSize > 0 && localSize < totalSize) {
+        offset = localSize;
+        resumed = true;
+      }
+    }
+
+    const remoteHandle = await new Promise<Buffer>((resolve, reject) => {
+      sftp.open(remotePath, "r", (err, handle) => (err ? reject(err) : resolve(handle)));
+    });
+    const localFD = fs.openSync(partPath, resumed ? "r+" : "w");
+
+    try {
+      const buf = Buffer.allocUnsafe(chunkSize);
+      this.emit("session:transferProgress", { tabId, action: resumed ? "续传下载" : "正在下载", fileName, done: offset, total: totalSize });
+      while (true) {
+        const bytesRead = await new Promise<number>((resolve, reject) => {
+          sftp.read(remoteHandle, buf, 0, chunkSize, offset, (err, n) => (err ? reject(err) : resolve(n)));
+        });
+        if (bytesRead <= 0) break;
+        fs.writeSync(localFD, buf, 0, bytesRead, offset);
+        offset += bytesRead;
+        this.emit("session:transferProgress", { tabId, action: resumed ? "续传下载" : "正在下载", fileName, done: offset, total: Math.max(totalSize, offset) });
+        if (totalSize > 0 && offset >= totalSize) break;
+      }
+    } finally {
+      fs.closeSync(localFD);
+      await new Promise<void>((resolve) => sftp.close(remoteHandle, () => resolve()));
+    }
+
+    if (fs.existsSync(localPath)) {
+      fs.unlinkSync(localPath);
+    }
+    fs.renameSync(partPath, localPath);
   }
 
   async collectHostMonitor(tabId: string): Promise<HostMonitorSnapshot> {
@@ -442,6 +552,21 @@ export class SessionManager {
     const escaped = REMOTE_MONITOR_SCRIPT.replace(/'/g, "'\\''");
     const out = await this.execSSH(live.sshClient!, `/bin/sh -c '${escaped}'`);
     return parseMonitorOutput(out);
+  }
+
+  private resolveWindowsX11Target(): { host: string; port: number } {
+    const raw = (process.env.DISPLAY || "").trim();
+    if (raw) {
+      const m = raw.match(/^(?:([^:]*)):(\d+)(?:\.\d+)?$/);
+      if (m) {
+        const host = m[1] && m[1] !== "localhost" ? m[1] : "127.0.0.1";
+        const displayNum = parseInt(m[2], 10);
+        if (!Number.isNaN(displayNum)) {
+          return { host, port: 6000 + displayNum };
+        }
+      }
+    }
+    return { host: "127.0.0.1", port: 6000 };
   }
 
   private execSSH(client: Client, command: string): Promise<string> {
@@ -477,6 +602,7 @@ export class SessionManager {
         username: session.username.trim(),
         readyTimeout: 20_000,
         keepaliveInterval: 15_000,
+        keepaliveCountMax: 6,
         hostVerifier: (keyBuffer: Buffer, verify: (valid: boolean) => void) => {
           this.verifyHostKey(tabId, session.host.trim(), session.port || 22, keyBuffer)
             .then((ok) => verify(ok))
