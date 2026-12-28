@@ -37,7 +37,7 @@
 - **便捷交互**：支持终端右键菜单（复制选中内容、粘贴、全选、清屏）、实时命令联想补全与高危命令输入警示条。
 
 ### 3. SFTP 与本地文件浏览器
-- **全功能文件管理**：支持**新建文件夹**、**新建空文件**、**重命名**、**删除（支持非空目录递归删除）**、**修改权限（chmod 八进制及 755/644/600 快捷预设）**、**复制完整路径**。
+- **全功能文件管理**：支持**新建文件夹**、**新建空文件**、**重命名**、**删除（支持非空目录递归删除）**、**修改权限（chmod 八进制及 755/644/600 快捷预设）**、**复制完整路径**、**文件夹递归下载**，以及**多选与跨目录打包压缩（`.tar.gz` / `.zip`）**。
 - **断点续传传输**：上传与下载均采用 256KB 分块传输与 `.sshtools.part` 临时文件校验，网络抖动中断后再次触发同文件传输可自动续传，并实时展示百分比进度。
 - **开发友好体验**：按文件夹与文件类型（代码、配置、日志、压缩包、图片等）分色展示，支持 OSC 7 目录跟随、拖拽多文件上传、以及小文本文件内置编辑器直接修改写回。
 
@@ -59,11 +59,11 @@
 
 ## 安装与下载
 
-前往 [GitHub Releases](https://github.com/tjmac133/ssh-tools/releases) 下载最新正式版本（当前最新：`v1.0.1`）：
+前往 [GitHub Releases](https://github.com/tjmac133/ssh-tools/releases) 下载最新正式版本（当前最新：`v1.0.2`）：
 
-- **macOS（Apple Silicon / macOS 15+）**：下载 `SSHTools-1.0.1-macOS-arm64.dmg`，打开后将 `SSHTools.app` 拖入 `Applications`。
+- **macOS（Apple Silicon / macOS 15+）**：下载 `SSHTools-1.0.2-macOS-arm64.dmg`，打开后将 `SSHTools.app` 拖入 `Applications`。
   > **提示**：由于安装包采用本地 ad-hoc 签名，首次打开如提示“无法验证开发者”，请打开「系统设置 → 隐私与安全性」点击「仍要打开」，或在终端执行 `xattr -dr com.apple.quarantine /Applications/SSHTools.app`。
-- **Windows（64 位）**：下载 `SSH Tools Setup 1.0.1.exe`（标准安装版）或 `SSH Tools 1.0.1.exe`（免安装绿色便携版）。
+- **Windows（64 位）**：下载 `SSH Tools Setup 1.0.2.exe`（标准安装版）或 `SSH Tools 1.0.2.exe`（免安装绿色便携版）。
 
 ### X11 图形界面转发前置准备（可选）
 如需在 SSH 会话中运行远端 Linux 图形界面应用并在本机显示：
