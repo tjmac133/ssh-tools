@@ -528,6 +528,123 @@ final class SSHSessionController: ObservableObject, Identifiable {
         Task { await performDownload(item: item, localURL: localURL) }
     }
 
+    func createDirectory(named name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("/") else {
+            fileError = "文件夹名称无效。"
+            return
+        }
+        let target = RemotePath.join(currentDirectory, trimmed)
+        Task {
+            do {
+                if isLocal {
+                    try LocalFileService.createDirectory(at: target)
+                } else if let sftp {
+                    try await sftp.createDirectory(at: target)
+                } else {
+                    throw SSHToolsError.notConnected
+                }
+                transferStatus = "已新建文件夹：\(trimmed)"
+                await loadDirectory(currentDirectory)
+            } catch {
+                fileError = "新建文件夹失败：\(SSHConnector.describe(error))"
+            }
+        }
+    }
+
+    func createFile(named name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("/") else {
+            fileError = "文件名无效。"
+            return
+        }
+        let target = RemotePath.join(currentDirectory, trimmed)
+        Task {
+            do {
+                if isLocal {
+                    try LocalFileService.createEmptyFile(at: target)
+                } else if let sftp {
+                    try await sftp.createEmptyFile(at: target)
+                } else {
+                    throw SSHToolsError.notConnected
+                }
+                transferStatus = "已新建文件：\(trimmed)"
+                await loadDirectory(currentDirectory)
+            } catch {
+                fileError = "新建文件失败：\(SSHConnector.describe(error))"
+            }
+        }
+    }
+
+    func renameItem(_ item: RemoteFileItem, to newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("/"), trimmed != item.name else { return }
+        let parentDir = RemotePath.parent(of: item.path)
+        let newPath = RemotePath.join(parentDir, trimmed)
+        Task {
+            do {
+                if isLocal {
+                    try LocalFileService.rename(from: item.path, to: newPath)
+                } else if let sftp {
+                    try await sftp.rename(from: item.path, to: newPath)
+                } else {
+                    throw SSHToolsError.notConnected
+                }
+                if editorPath == item.path {
+                    editorPath = newPath
+                }
+                transferStatus = "已重命名为 \(trimmed)"
+                await loadDirectory(currentDirectory)
+            } catch {
+                fileError = "重命名失败：\(SSHConnector.describe(error))"
+            }
+        }
+    }
+
+    func deleteItem(_ item: RemoteFileItem) {
+        Task {
+            do {
+                if isLocal {
+                    try LocalFileService.delete(path: item.path)
+                } else if let sftp {
+                    try await sftp.delete(path: item.path, isDirectory: item.isDirectory)
+                } else {
+                    throw SSHToolsError.notConnected
+                }
+                if editorPath == item.path {
+                    closeEditor()
+                }
+                transferStatus = "已删除 \(item.name)"
+                await loadDirectory(currentDirectory)
+            } catch {
+                fileError = "删除失败：\(SSHConnector.describe(error))"
+            }
+        }
+    }
+
+    func chmodItem(_ item: RemoteFileItem, octalString: String) {
+        let cleaned = octalString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let mode = UInt32(cleaned, radix: 8), mode <= 0o7777 else {
+            fileError = "权限格式无效，请输入八进制数字（如 755、644、600）。"
+            return
+        }
+        Task {
+            do {
+                if isLocal {
+                    try LocalFileService.chmod(path: item.path, permissions: mode)
+                } else if let sftp {
+                    try await sftp.chmod(path: item.path, permissions: mode)
+                } else {
+                    throw SSHToolsError.notConnected
+                }
+                transferStatus = "已将 \(item.name) 权限修改为 \(cleaned)"
+                await loadDirectory(currentDirectory)
+            } catch {
+                fileError = "修改权限失败：\(SSHConnector.describe(error))"
+            }
+        }
+    }
+
     private func performConnect(generation: UInt64) async {
         do {
             try SSHConnector.validate(session)

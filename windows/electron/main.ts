@@ -159,6 +159,21 @@ function registerIPC(): void {
   ipcMain.handle("fs:download", (_evt, payload: { tabId: string; remotePath: string; localPath: string }) =>
     sessionManager.downloadFile(payload.tabId, payload.remotePath, payload.localPath)
   );
+  ipcMain.handle("fs:mkdir", (_evt, payload: { tabId: string; parentDir: string; name: string }) =>
+    sessionManager.createDirectory(payload.tabId, payload.parentDir, payload.name)
+  );
+  ipcMain.handle("fs:createFile", (_evt, payload: { tabId: string; parentDir: string; name: string }) =>
+    sessionManager.createFile(payload.tabId, payload.parentDir, payload.name)
+  );
+  ipcMain.handle("fs:rename", (_evt, payload: { tabId: string; oldPath: string; newName: string }) =>
+    sessionManager.renameEntry(payload.tabId, payload.oldPath, payload.newName)
+  );
+  ipcMain.handle("fs:delete", (_evt, payload: { tabId: string; path: string; isDirectory: boolean }) =>
+    sessionManager.deleteEntry(payload.tabId, payload.path, payload.isDirectory)
+  );
+  ipcMain.handle("fs:chmod", (_evt, payload: { tabId: string; path: string; octal: string }) =>
+    sessionManager.chmodEntry(payload.tabId, payload.path, payload.octal)
+  );
   ipcMain.handle("monitor:collect", (_evt, tabId: string) =>
     sessionManager.collectHostMonitor(tabId)
   );

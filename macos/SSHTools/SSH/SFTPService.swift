@@ -194,6 +194,54 @@ actor SFTPService {
         (try? await client.getAttributes(at: path)) != nil
     }
 
+    func createDirectory(at path: String) async throws {
+        try await client.createDirectory(atPath: path)
+    }
+
+    func createEmptyFile(at path: String) async throws {
+        let empty = ByteBufferAllocator().buffer(capacity: 0)
+        try await client.withFile(filePath: path, flags: [.write, .create, .truncate]) { file in
+            try await file.write(empty)
+        }
+    }
+
+    func rename(from oldPath: String, to newPath: String) async throws {
+        try await client.rename(at: oldPath, to: newPath)
+    }
+
+    func delete(path: String, isDirectory: Bool) async throws {
+        if !isDirectory {
+            try await client.remove(at: path)
+            return
+        }
+        try await removeDirectoryRecursively(at: path)
+    }
+
+    func chmod(path: String, permissions: UInt32) async throws {
+        var attributes = SFTPFileAttributes()
+        attributes.permissions = permissions
+        try await client.setAttributes(at: path, to: attributes)
+    }
+
+    private func removeDirectoryRecursively(at dirPath: String) async throws {
+        let listings = try await client.listDirectory(atPath: dirPath)
+        for listing in listings {
+            for component in listing.components {
+                let name = component.filename
+                if name == "." || name == ".." { continue }
+                let childPath = RemotePath.join(dirPath, name)
+                let isRealDir = component.longname.hasPrefix("d")
+                    || ((component.attributes.permissions ?? 0) & 0o170000) == 0o040000
+                if isRealDir {
+                    try await removeDirectoryRecursively(at: childPath)
+                } else {
+                    try await client.remove(at: childPath)
+                }
+            }
+        }
+        try await client.rmdir(at: dirPath)
+    }
+
     func close() async {
         try? await client.close()
     }

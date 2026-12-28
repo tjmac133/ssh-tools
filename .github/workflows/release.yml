@@ -1,0 +1,117 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: macos
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build macOS release binary
+        run: swift build -c release
+
+      - name: Package macOS .app and .dmg
+        env:
+          MARKETING_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '1.0.0' }}
+        run: |
+          VER="${MARKETING_VERSION#v}"
+          MARKETING_VERSION="$VER" ./scripts/package-mac.sh
+          cp dist/SSHTools.dmg "dist/SSHTools-${VER}-macOS-arm64.dmg"
+
+      - name: Upload macOS release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-release
+          path: macos/dist/SSHTools-*-macOS-arm64.dmg
+
+  build-windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        working-directory: windows
+    env:
+      GYP_MSVS_VERSION: "2022"
+      npm_config_msvs_version: "2022"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Python 3.11 (for node-gyp distutils)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build and package Windows NSIS & Portable exe
+        run: npm run pack:win
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: windows/release/*.exe
+
+  publish-release:
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+
+    steps:
+      - name: Download macOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-release
+          path: release-assets
+
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: release-assets
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "SSH Tools ${{ github.ref_name }}"
+          generate_release_notes: true
+          body: |
+            ## SSH Tools ${{ github.ref_name }}
+
+            跨平台 SSH、SFTP 与本地控制台桌面客户端正式发布（macOS 原生版 + Windows 桌面版，双端加密备份 100% 互通）。
+
+            ### 核心特性
+            - **主机与多级分组管理**：支持任意层级子分组、单主机多会话并发、双击主机新建会话、系统级安全凭据存储（Keychain / DPAPI）。
+            - **现代控制台体验**：支持 SSH 与本地 Shell 多标签、6 套配色主题、输出关键词高亮、高危命令警示、右键复制粘贴、SSH 自动保活心跳与 X11 图形界面转发。
+            - **SFTP / 本地文件管理**：文件类型分色显示、256KB 分块断点续传上传下载、新建文件夹/文件、重命名、递归删除、chmod 权限修改、复制路径及内置文件编辑写回。
+            - **AI 命令助手**：支持 OpenAI Chat Completions / OpenAI Responses API / Anthropic Messages 三种协议及多供应商预设，支持显式授权后自动写入控制台（高危命令双保险拦截）。
+            - **端到端加密云同步**：支持百度网盘、WebDAV 与离线 `.enc` 文件，采用 PBKDF2-HMAC-SHA256 + AES-256-GCM 双密钥信封（主密码 + 128-bit 恢复密钥），支持后台自动备份与跨平台换机一键还原。
+
+            ### 安装包说明
+            - **macOS (Apple Silicon / macOS 15+)**：下载 `SSHTools-*-macOS-arm64.dmg`，拖入 `Applications` 即可使用（首次打开如遇未公证提示，可在「系统设置 -> 隐私与安全性」中点击「仍要打开」）。
+            - **Windows (x64)**：下载 `SSH Tools Setup *.exe`（安装版）或 `SSH Tools *.exe`（绿色便携版）。
+          files: |
+            release-assets/*

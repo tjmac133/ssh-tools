@@ -67,6 +67,16 @@ const api = {
     ipcRenderer.invoke("fs:upload", { tabId, localPath, remoteDir }) as Promise<void>,
   downloadFile: (tabId: string, remotePath: string, localPath: string) =>
     ipcRenderer.invoke("fs:download", { tabId, remotePath, localPath }) as Promise<void>,
+  createDirectory: (tabId: string, parentDir: string, name: string) =>
+    ipcRenderer.invoke("fs:mkdir", { tabId, parentDir, name }) as Promise<void>,
+  createFile: (tabId: string, parentDir: string, name: string) =>
+    ipcRenderer.invoke("fs:createFile", { tabId, parentDir, name }) as Promise<void>,
+  renameEntry: (tabId: string, oldPath: string, newName: string) =>
+    ipcRenderer.invoke("fs:rename", { tabId, oldPath, newName }) as Promise<string>,
+  deleteEntry: (tabId: string, path: string, isDirectory: boolean) =>
+    ipcRenderer.invoke("fs:delete", { tabId, path, isDirectory }) as Promise<void>,
+  chmodEntry: (tabId: string, path: string, octal: string) =>
+    ipcRenderer.invoke("fs:chmod", { tabId, path, octal }) as Promise<void>,
   collectHostMonitor: (tabId: string) =>
     ipcRenderer.invoke("monitor:collect", tabId) as Promise<HostMonitorSnapshot>,
 

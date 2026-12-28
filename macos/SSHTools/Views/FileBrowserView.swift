@@ -7,6 +7,13 @@ struct FileBrowserView: View {
     @ObservedObject var controller: SSHSessionController
     @State private var pathDraft = ""
     @State private var selectedItem: RemoteFileItem?
+    @State private var showNewFolderSheet = false
+    @State private var showNewFileSheet = false
+    @State private var nameInput = ""
+    @State private var renamingItem: RemoteFileItem?
+    @State private var chmodTargetItem: RemoteFileItem?
+    @State private var chmodInput = "755"
+    @State private var deletingItem: RemoteFileItem?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -24,8 +31,33 @@ struct FileBrowserView: View {
                         controller.openDirectory(pathDraft)
                     }
 
-                Button("刷新") { controller.refreshDirectory() }
+                Button {
+                    controller.refreshDirectory()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .help("刷新目录")
+
+                Button {
+                    nameInput = ""
+                    showNewFolderSheet = true
+                } label: {
+                    Image(systemName: "folder.badge.plus")
+                }
+                .disabled(!controller.isConnected)
+                .help("新建文件夹")
+
+                Button {
+                    nameInput = ""
+                    showNewFileSheet = true
+                } label: {
+                    Image(systemName: "doc.badge.plus")
+                }
+                .disabled(!controller.isConnected)
+                .help("新建文件")
+
                 Button("上传…") { pickUpload() }
+                    .disabled(!controller.isConnected)
                 Toggle("跟随终端", isOn: Binding(
                     get: { controller.followTerminalDirectory },
                     set: { controller.setFollowTerminalDirectory($0) }
@@ -80,6 +112,40 @@ struct FileBrowserView: View {
                     if !item.isDirectory {
                         Button("下载…") { pickDownload(item) }
                     }
+                    Divider()
+                    Button("重命名…") {
+                        nameInput = item.name
+                        renamingItem = item
+                    }
+                    Button("修改权限 (chmod)…") {
+                        if let perm = item.permissions {
+                            chmodInput = String(perm & 0o777, radix: 8)
+                        } else {
+                            chmodInput = item.isDirectory ? "755" : "644"
+                        }
+                        chmodTargetItem = item
+                    }
+                    Button("复制完整路径") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(item.path, forType: .string)
+                        controller.transferStatus = "已复制路径：\(item.path)"
+                    }
+                    Divider()
+                    Button("删除…", role: .destructive) {
+                        deletingItem = item
+                    }
+                } else {
+                    Button("新建文件夹…") {
+                        nameInput = ""
+                        showNewFolderSheet = true
+                    }
+                    Button("新建文件…") {
+                        nameInput = ""
+                        showNewFileSheet = true
+                    }
+                    Button("刷新目录") {
+                        controller.refreshDirectory()
+                    }
                 }
             } primaryAction: { ids in
                 if let item = controller.files.first(where: { ids.contains($0.id) }) {
@@ -101,6 +167,97 @@ struct FileBrowserView: View {
         .onChange(of: controller.currentDirectory) { _, newValue in
             pathDraft = newValue
         }
+        .sheet(isPresented: $showNewFolderSheet) {
+            singleInputSheet(title: "新建文件夹", placeholder: "输入文件夹名称", buttonTitle: "创建") {
+                controller.createDirectory(named: nameInput)
+                showNewFolderSheet = false
+            } onCancel: {
+                showNewFolderSheet = false
+            }
+        }
+        .sheet(isPresented: $showNewFileSheet) {
+            singleInputSheet(title: "新建空白文件", placeholder: "输入文件名（如 config.yaml）", buttonTitle: "创建") {
+                controller.createFile(named: nameInput)
+                showNewFileSheet = false
+            } onCancel: {
+                showNewFileSheet = false
+            }
+        }
+        .sheet(item: $renamingItem) { item in
+            singleInputSheet(title: "重命名 \(item.name)", placeholder: "输入新名称", buttonTitle: "重命名") {
+                controller.renameItem(item, to: nameInput)
+                renamingItem = nil
+            } onCancel: {
+                renamingItem = nil
+            }
+        }
+        .sheet(item: $chmodTargetItem) { item in
+            VStack(alignment: .leading, spacing: 12) {
+                Text("修改权限：\(item.name)")
+                    .font(.title3)
+                TextField("八进制权限（如 755、644、600）", text: $chmodInput)
+                    .textFieldStyle(.roundedBorder)
+                HStack(spacing: 8) {
+                    ForEach(["755", "644", "600"], id: \.self) { preset in
+                        Button(preset) { chmodInput = preset }
+                            .controlSize(.small)
+                    }
+                }
+                HStack {
+                    Spacer()
+                    Button("取消") { chmodTargetItem = nil }
+                    Button("应用") {
+                        controller.chmodItem(item, octalString: chmodInput)
+                        chmodTargetItem = nil
+                    }
+                    .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(24)
+            .frame(width: 360)
+        }
+        .alert("确认删除？", isPresented: Binding(
+            get: { deletingItem != nil },
+            set: { if !$0 { deletingItem = nil } }
+        )) {
+            Button("取消", role: .cancel) { deletingItem = nil }
+            Button("删除", role: .destructive) {
+                if let target = deletingItem {
+                    controller.deleteItem(target)
+                }
+                deletingItem = nil
+            }
+        } message: {
+            if let target = deletingItem {
+                Text(target.isDirectory
+                     ? "确定要递归删除文件夹「\(target.name)」及其内部全部内容吗？此操作不可撤销。"
+                     : "确定要永久删除文件「\(target.name)」吗？此操作不可撤销。")
+            }
+        }
+    }
+
+    private func singleInputSheet(
+        title: String,
+        placeholder: String,
+        buttonTitle: String,
+        onConfirm: @escaping () -> Void,
+        onCancel: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .font(.title3)
+            TextField(placeholder, text: $nameInput)
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                Spacer()
+                Button("取消", action: onCancel)
+                Button(buttonTitle, action: onConfirm)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(nameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(width: 360)
     }
 
     private func pickUpload() {

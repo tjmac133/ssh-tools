@@ -522,6 +522,107 @@ export class SessionManager {
     fs.renameSync(partPath, localPath);
   }
 
+  async createDirectory(tabId: string, parentDir: string, name: string): Promise<void> {
+    const live = this.sessions.get(tabId);
+    if (!live) throw new Error("当前会话尚未连接。");
+    const clean = name.trim();
+    if (!clean || clean.includes("/") || clean.includes("\\")) throw new Error("文件夹名称无效。");
+    if (live.isLocal) {
+      fs.mkdirSync(path.join(parentDir, clean), { recursive: true });
+      return;
+    }
+    const target = parentDir === "/" ? `/${clean}` : `${parentDir}/${clean}`;
+    await new Promise<void>((resolve, reject) => {
+      live.sftp!.mkdir(target, (err) => (err ? reject(err) : resolve()));
+    });
+  }
+
+  async createFile(tabId: string, parentDir: string, name: string): Promise<void> {
+    const live = this.sessions.get(tabId);
+    if (!live) throw new Error("当前会话尚未连接。");
+    const clean = name.trim();
+    if (!clean || clean.includes("/") || clean.includes("\\")) throw new Error("文件名无效。");
+    if (live.isLocal) {
+      fs.writeFileSync(path.join(parentDir, clean), "");
+      return;
+    }
+    const target = parentDir === "/" ? `/${clean}` : `${parentDir}/${clean}`;
+    await this.writeTextFile(tabId, target, "");
+  }
+
+  async renameEntry(tabId: string, oldPath: string, newName: string): Promise<string> {
+    const live = this.sessions.get(tabId);
+    if (!live) throw new Error("当前会话尚未连接。");
+    const clean = newName.trim();
+    if (!clean || clean.includes("/") || clean.includes("\\")) throw new Error("新名称无效。");
+    if (live.isLocal) {
+      const target = path.join(path.dirname(oldPath), clean);
+      fs.renameSync(oldPath, target);
+      return target;
+    }
+    const idx = oldPath.lastIndexOf("/");
+    const parent = idx <= 0 ? "/" : oldPath.slice(0, idx);
+    const target = parent === "/" ? `/${clean}` : `${parent}/${clean}`;
+    await new Promise<void>((resolve, reject) => {
+      live.sftp!.rename(oldPath, target, (err) => (err ? reject(err) : resolve()));
+    });
+    return target;
+  }
+
+  async deleteEntry(tabId: string, targetPath: string, isDirectory: boolean): Promise<void> {
+    const live = this.sessions.get(tabId);
+    if (!live) throw new Error("当前会话尚未连接。");
+    if (live.isLocal) {
+      fs.rmSync(targetPath, { recursive: true, force: true });
+      return;
+    }
+    const sftp = live.sftp!;
+    if (!isDirectory) {
+      await new Promise<void>((resolve, reject) => {
+        sftp.unlink(targetPath, (err) => (err ? reject(err) : resolve()));
+      });
+      return;
+    }
+    await this.removeSftpDirRecursive(sftp, targetPath);
+  }
+
+  async chmodEntry(tabId: string, targetPath: string, octalString: string): Promise<void> {
+    const live = this.sessions.get(tabId);
+    if (!live) throw new Error("当前会话尚未连接。");
+    const mode = parseInt(octalString.trim(), 8);
+    if (Number.isNaN(mode) || mode < 0 || mode > 0o7777) {
+      throw new Error("权限格式无效，请输入八进制数字（如 755、644、600）。");
+    }
+    if (live.isLocal) {
+      fs.chmodSync(targetPath, mode);
+      return;
+    }
+    await new Promise<void>((resolve, reject) => {
+      live.sftp!.chmod(targetPath, mode, (err) => (err ? reject(err) : resolve()));
+    });
+  }
+
+  private async removeSftpDirRecursive(sftp: SFTPWrapper, dirPath: string): Promise<void> {
+    const entries = await new Promise<any[]>((resolve, reject) => {
+      sftp.readdir(dirPath, (err, list) => (err ? reject(err) : resolve(list)));
+    });
+    for (const entry of entries) {
+      if (entry.filename === "." || entry.filename === "..") continue;
+      const childPath = dirPath === "/" ? `/${entry.filename}` : `${dirPath}/${entry.filename}`;
+      const isRealDir = entry.longname?.startsWith("d") || ((entry.attrs?.mode ?? 0) & 0o170000) === 0o040000;
+      if (isRealDir) {
+        await this.removeSftpDirRecursive(sftp, childPath);
+      } else {
+        await new Promise<void>((resolve, reject) => {
+          sftp.unlink(childPath, (err) => (err ? reject(err) : resolve()));
+        });
+      }
+    }
+    await new Promise<void>((resolve, reject) => {
+      sftp.rmdir(dirPath, (err) => (err ? reject(err) : resolve()));
+    });
+  }
+
   async collectHostMonitor(tabId: string): Promise<HostMonitorSnapshot> {
     const live = this.sessions.get(tabId);
     if (!live) throw new Error("当前会话尚未连接。");

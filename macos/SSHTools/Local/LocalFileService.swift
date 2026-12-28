@@ -74,4 +74,32 @@ enum LocalFileService {
         }
         try FileManager.default.copyItem(at: sourceURL, to: destURL)
     }
+
+    static func createDirectory(at path: String) throws {
+        let expanded = (path as NSString).expandingTildeInPath
+        try FileManager.default.createDirectory(atPath: expanded, withIntermediateDirectories: true)
+    }
+
+    static func createEmptyFile(at path: String) throws {
+        let expanded = (path as NSString).expandingTildeInPath
+        if !FileManager.default.createFile(atPath: expanded, contents: Data()) {
+            throw SSHToolsError.transferFailed("无法创建文件：\(path)")
+        }
+    }
+
+    static func rename(from oldPath: String, to newPath: String) throws {
+        let oldExpanded = (oldPath as NSString).expandingTildeInPath
+        let newExpanded = (newPath as NSString).expandingTildeInPath
+        try FileManager.default.moveItem(atPath: oldExpanded, toPath: newExpanded)
+    }
+
+    static func delete(path: String) throws {
+        let expanded = (path as NSString).expandingTildeInPath
+        try FileManager.default.removeItem(atPath: expanded)
+    }
+
+    static func chmod(path: String, permissions: UInt32) throws {
+        let expanded = (path as NSString).expandingTildeInPath
+        try FileManager.default.setAttributes([.posixPermissions: Int(permissions)], ofItemAtPath: expanded)
+    }
 }

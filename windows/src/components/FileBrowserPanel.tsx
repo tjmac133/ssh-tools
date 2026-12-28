@@ -1,17 +1,23 @@
 import React, { useEffect, useState } from "react";
 import {
   ArrowUp,
+  Copy,
   Download,
+  Edit3,
   File,
   FileArchive,
   FileCode,
+  FilePlus,
   FileText,
   Folder,
+  FolderPlus,
   Image as ImageIcon,
   KeyRound,
   RefreshCw,
   Settings,
+  Shield,
   Terminal as TerminalIcon,
+  Trash2,
   Upload,
   X
 } from "lucide-react";
@@ -130,6 +136,80 @@ export const FileBrowserPanel: React.FC<FileBrowserPanelProps> = ({
     }
   };
 
+  const handleCreateFolder = async () => {
+    const name = window.prompt("新建文件夹名称：");
+    if (!name?.trim()) return;
+    try {
+      await window.sshTools.createDirectory(tabId, currentDirectory, name.trim());
+      setStatus(`已新建文件夹：${name.trim()}`);
+      loadDir(currentDirectory);
+    } catch (e: any) {
+      setError(`新建文件夹失败：${e?.message || e}`);
+    }
+  };
+
+  const handleCreateFile = async () => {
+    const name = window.prompt("新建空白文件名称：");
+    if (!name?.trim()) return;
+    try {
+      await window.sshTools.createFile(tabId, currentDirectory, name.trim());
+      setStatus(`已新建文件：${name.trim()}`);
+      loadDir(currentDirectory);
+    } catch (e: any) {
+      setError(`新建文件失败：${e?.message || e}`);
+    }
+  };
+
+  const handleRename = async (item: RemoteFileItem) => {
+    const nextName = window.prompt(`重命名「${item.name}」：`, item.name);
+    if (!nextName?.trim() || nextName.trim() === item.name) return;
+    try {
+      const newPath = await window.sshTools.renameEntry(tabId, item.path, nextName.trim());
+      if (editorPath === item.path) setEditorPath(newPath);
+      setStatus(`已重命名为 ${nextName.trim()}`);
+      loadDir(currentDirectory);
+    } catch (e: any) {
+      setError(`重命名失败：${e?.message || e}`);
+    }
+  };
+
+  const handleDelete = async (item: RemoteFileItem) => {
+    const msg = item.isDirectory
+      ? `确定要递归删除文件夹「${item.name}」及其内部全部内容吗？此操作不可撤销。`
+      : `确定要永久删除文件「${item.name}」吗？此操作不可撤销。`;
+    if (!window.confirm(msg)) return;
+    try {
+      await window.sshTools.deleteEntry(tabId, item.path, item.isDirectory);
+      if (editorPath === item.path) {
+        setEditorPath(null);
+        setEditorText("");
+        setEditorDirty(false);
+      }
+      setStatus(`已删除 ${item.name}`);
+      loadDir(currentDirectory);
+    } catch (e: any) {
+      setError(`删除失败：${e?.message || e}`);
+    }
+  };
+
+  const handleChmod = async (item: RemoteFileItem) => {
+    const defaultOctal = item.permissions ? (item.permissions & 0o777).toString(8) : (item.isDirectory ? "755" : "644");
+    const octal = window.prompt(`修改「${item.name}」权限（八进制，如 755 / 644 / 600）：`, defaultOctal);
+    if (!octal?.trim()) return;
+    try {
+      await window.sshTools.chmodEntry(tabId, item.path, octal.trim());
+      setStatus(`已将 ${item.name} 权限修改为 ${octal.trim()}`);
+      loadDir(currentDirectory);
+    } catch (e: any) {
+      setError(`修改权限失败：${e?.message || e}`);
+    }
+  };
+
+  const handleCopyPath = (item: RemoteFileItem) => {
+    navigator.clipboard.writeText(item.path).catch(() => {});
+    setStatus(`已复制路径：${item.path}`);
+  };
+
   const handleUploadPick = async () => {
     const files = await window.sshTools.pickFiles({ title: "选择要上传的文件", multi: true });
     for (const f of files) {
@@ -213,6 +293,12 @@ export const FileBrowserPanel: React.FC<FileBrowserPanelProps> = ({
         <button onClick={() => loadDir(currentDirectory)} disabled={!isConnected} title="刷新">
           <RefreshCw size={13} />
         </button>
+        <button onClick={handleCreateFolder} disabled={!isConnected} title="新建文件夹">
+          <FolderPlus size={13} />
+        </button>
+        <button onClick={handleCreateFile} disabled={!isConnected} title="新建文件">
+          <FilePlus size={13} />
+        </button>
         <button onClick={handleUploadPick} disabled={!isConnected} title="上传文件">
           <Upload size={13} />
         </button>
@@ -266,21 +352,50 @@ export const FileBrowserPanel: React.FC<FileBrowserPanelProps> = ({
                   {item.name}
                 </span>
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-                <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>{formatBytes(item.size)}</span>
+              <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+                <span style={{ fontSize: 11, color: "var(--text-secondary)", marginRight: 4 }}>{formatBytes(item.size)}</span>
                 {!item.isDirectory && (
                   <button
                     className="ghost"
                     style={{ padding: "2px 4px" }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDownload(item);
-                    }}
+                    onClick={(e) => { e.stopPropagation(); handleDownload(item); }}
                     title="下载到本地"
                   >
                     <Download size={12} />
                   </button>
                 )}
+                <button
+                  className="ghost"
+                  style={{ padding: "2px 4px" }}
+                  onClick={(e) => { e.stopPropagation(); handleRename(item); }}
+                  title="重命名"
+                >
+                  <Edit3 size={12} />
+                </button>
+                <button
+                  className="ghost"
+                  style={{ padding: "2px 4px" }}
+                  onClick={(e) => { e.stopPropagation(); handleChmod(item); }}
+                  title="修改权限 (chmod)"
+                >
+                  <Shield size={12} />
+                </button>
+                <button
+                  className="ghost"
+                  style={{ padding: "2px 4px" }}
+                  onClick={(e) => { e.stopPropagation(); handleCopyPath(item); }}
+                  title="复制完整路径"
+                >
+                  <Copy size={12} />
+                </button>
+                <button
+                  className="ghost"
+                  style={{ padding: "2px 4px", color: "#f87171" }}
+                  onClick={(e) => { e.stopPropagation(); handleDelete(item); }}
+                  title="删除"
+                >
+                  <Trash2 size={12} />
+                </button>
               </div>
             </div>
           );
