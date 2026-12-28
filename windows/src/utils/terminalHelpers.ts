@@ -35,7 +35,9 @@ const makeRecipe = (id: string, title: string, command: string): CommandSnippet 
   id: `hint-${id}`,
   title,
   command,
+  detail: title,
   category: "写法推荐",
+  isDangerous: false,
   isBuiltIn: true
 });
 
@@ -396,7 +398,9 @@ export function matchInlineSuggestions(
         id: `hist-${i}-${cmd}`,
         title: "历史",
         command: cmd,
+        detail: "本会话近期执行过的历史命令",
         category: "会话历史",
+        isDangerous: false,
         isBuiltIn: true
       });
     }
