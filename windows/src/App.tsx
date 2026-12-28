@@ -60,6 +60,7 @@ export const App: React.FC = () => {
 
   const [tabs, setTabs] = useState<SessionTab[]>([]);
   const [selectedTabID, setSelectedTabID] = useState<string | null>(null);
+  const [selectedHostID, setSelectedHostID] = useState<string | null>(null);
   const [editorState, setEditorState] = useState<{ session: SSHSession; isCreating: boolean } | null>(null);
   const [showCloudSync, setShowCloudSync] = useState(false);
   const [showThemeMenu, setShowThemeMenu] = useState(false);
@@ -160,6 +161,68 @@ export const App: React.FC = () => {
     return counts;
   }, [tabs]);
 
+  const localSessionCount = useMemo(() => tabs.filter((t) => t.isLocal).length, [tabs]);
+
+  const hostStatuses = useMemo(() => {
+    const statuses: Record<string, "connected" | "connecting" | "disconnected"> = {};
+    const byHost: Record<string, SessionTab[]> = {};
+    for (const t of tabs) {
+      if (!t.isLocal && t.host) {
+        (byHost[t.host.id] ||= []).push(t);
+      }
+    }
+    for (const [hostId, hostTabs] of Object.entries(byHost)) {
+      if (hostTabs.some((t) => t.state === "connected")) {
+        statuses[hostId] = "connected";
+      } else if (hostTabs.some((t) => t.state === "connecting")) {
+        statuses[hostId] = "connecting";
+      } else {
+        statuses[hostId] = "disconnected";
+      }
+    }
+    return statuses;
+  }, [tabs]);
+
+  const selectedTab = tabs.find((t) => t.id === selectedTabID) ?? null;
+
+  // 控制台当前标签变化时，反向联动同步左侧主机列表高亮
+  useEffect(() => {
+    if (!selectedTab) return;
+    if (selectedTab.isLocal) {
+      setSelectedHostID(null);
+    } else if (selectedTab.host) {
+      setSelectedHostID(selectedTab.host.id);
+    }
+  }, [selectedTab?.id, selectedTab?.isLocal, selectedTab?.host?.id]);
+
+  // 单击左侧主机：选中高亮；若该主机已有打开会话则切换过去（多会话可循环切换），不自动新建
+  const selectHost = (host: SSHSession) => {
+    setSelectedHostID(host.id);
+    const matching = tabs.filter((t) => !t.isLocal && t.host?.id === host.id);
+    if (matching.length === 0) return;
+    const currentIdx = matching.findIndex((t) => t.id === selectedTabID);
+    if (currentIdx >= 0 && matching.length > 1) {
+      setSelectedTabID(matching[(currentIdx + 1) % matching.length].id);
+    } else {
+      setSelectedTabID(matching[0].id);
+    }
+  };
+
+  // 单击左侧「本地终端」：已有本地终端标签则切换/循环切换，否则打开新本地终端
+  const selectLocalTerminal = () => {
+    const localTabs = tabs.filter((t) => t.isLocal);
+    if (localTabs.length === 0) {
+      openLocalTerminal();
+      return;
+    }
+    const currentIdx = localTabs.findIndex((t) => t.id === selectedTabID);
+    if (currentIdx >= 0 && localTabs.length > 1) {
+      setSelectedTabID(localTabs[(currentIdx + 1) % localTabs.length].id);
+    } else {
+      setSelectedTabID(localTabs[0].id);
+    }
+  };
+
   const openLocalTerminal = async (cwd?: string) => {
     const localCount = tabs.filter((t) => t.isLocal).length;
     const tabId = crypto.randomUUID();
@@ -231,8 +294,6 @@ export const App: React.FC = () => {
     });
   };
 
-  const selectedTab = tabs.find((t) => t.id === selectedTabID) ?? null;
-
   const updateTab = (tabId: string, updater: (t: SessionTab) => SessionTab) => {
     setTabs((prev) => prev.map((t) => (t.id === tabId ? updater(t) : t)));
   };
@@ -283,8 +344,14 @@ export const App: React.FC = () => {
     <div className="app-layout">
       <Sidebar
         library={library}
+        selectedHostID={selectedHostID}
+        isLocalSelected={Boolean(selectedTab?.isLocal)}
+        localSessionCount={localSessionCount}
         activeSessionCounts={activeSessionCounts}
+        hostStatuses={hostStatuses}
         backupReminderReason={backupReminderReason}
+        onSelectHost={selectHost}
+        onSelectLocalTerminal={selectLocalTerminal}
         onOpenLocalTerminal={() => openLocalTerminal()}
         onOpenNewSession={(host) => openNewSSHSession(host)}
         onAddHost={(groupID) =>
@@ -684,6 +751,18 @@ export const App: React.FC = () => {
               passphrase,
               rememberPassword: stored.rememberPassword,
               rememberPassphrase: stored.rememberPassphrase
+            });
+            setTabs((prev) => {
+              const matchingIds = prev.filter((t) => !t.isLocal && t.host?.id === stored.id).map((t) => t.id);
+              return prev.map((t) => {
+                const idx = matchingIds.indexOf(t.id);
+                if (idx < 0) return t;
+                return {
+                  ...t,
+                  host: stored,
+                  title: matchingIds.length > 1 ? `${stored.name} #${idx + 1}` : stored.name
+                };
+              });
             });
             setEditorState(null);
             if (connectNow) openNewSSHSession(stored, password, passphrase);

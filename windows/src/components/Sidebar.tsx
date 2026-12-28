@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -15,8 +15,14 @@ import { SessionGroup, SessionLibrarySnapshot, SSHSession } from "../../shared/t
 
 interface SidebarProps {
   library: SessionLibrarySnapshot;
+  selectedHostID: string | null;
+  isLocalSelected: boolean;
+  localSessionCount: number;
   activeSessionCounts: Record<string, number>;
+  hostStatuses: Record<string, "connected" | "connecting" | "disconnected">;
   backupReminderReason: string | null;
+  onSelectHost: (host: SSHSession) => void;
+  onSelectLocalTerminal: () => void;
   onOpenLocalTerminal: () => void;
   onOpenNewSession: (host: SSHSession) => void;
   onAddHost: (groupID?: string | null) => void;
@@ -30,8 +36,14 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = ({
   library,
+  selectedHostID,
+  isLocalSelected,
+  localSessionCount,
   activeSessionCounts,
+  hostStatuses,
   backupReminderReason,
+  onSelectHost,
+  onSelectLocalTerminal,
   onOpenLocalTerminal,
   onOpenNewSession,
   onAddHost,
@@ -42,8 +54,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onDeleteGroup,
   onOpenCloudSync
 }) => {
-  const [selectedHostID, setSelectedHostID] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+
+  // 控制台切换到某台主机时，若其所在分组被折叠则自动展开
+  useEffect(() => {
+    if (!selectedHostID) return;
+    const host = library.sessions.find((s) => s.id === selectedHostID);
+    if (!host?.groupID) return;
+    const ancestors: string[] = [];
+    let currentGroupId: string | null | undefined = host.groupID;
+    const visited = new Set<string>();
+    while (currentGroupId && !visited.has(currentGroupId)) {
+      visited.add(currentGroupId);
+      ancestors.push(currentGroupId);
+      const group = library.groups.find((g) => g.id === currentGroupId);
+      currentGroupId = group?.parentID ?? null;
+    }
+    if (ancestors.length > 0) {
+      setCollapsed((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const gid of ancestors) {
+          if (next[gid]) {
+            next[gid] = false;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+  }, [selectedHostID, library.sessions, library.groups]);
 
   const ungrouped = library.sessions.filter((s) => !s.groupID);
   const rootGroups = library.groups
@@ -52,29 +92,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const renderHost = (host: SSHSession, depth = 0) => {
     const count = activeSessionCounts[host.id] || 0;
+    const status = hostStatuses[host.id];
+    const dotClass = status === "connected" ? "green" : status === "connecting" ? "orange" : "red";
     const isSelected = selectedHostID === host.id;
     return (
       <div
         key={host.id}
         className={`sidebar-row ${isSelected ? "selected" : ""}`}
         style={{ paddingLeft: 10 + depth * 14, justifyContent: "space-between" }}
-        onClick={() => setSelectedHostID(host.id)}
-        onDoubleClick={() => {
-          setSelectedHostID(host.id);
-          onOpenNewSession(host);
-        }}
-        title="双击新建会话（同一主机可开多个会话）"
+        onClick={() => onSelectHost(host)}
+        onDoubleClick={() => onOpenNewSession(host)}
+        title={count > 0 ? "单击切换到控制台会话（多会话可循环切换），双击新建会话" : "单击选中，双击新建会话"}
       >
         <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{host.name}</div>
+          <div style={{ fontWeight: isSelected ? 600 : 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {host.name}
+          </div>
           <div style={{ fontSize: 11, color: "var(--text-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {host.username}@{host.host}:{host.port}
           </div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
           {count > 0 && (
-            <span className="badge-pill" title={`当前已打开 ${count} 个会话`}>
-              <span className="dot green" /> {count}
+            <span className="badge-pill" title={`当前已打开 ${count} 个会话，单击切换，双击新建`}>
+              <span className={`dot ${dotClass}`} /> {count}
             </span>
           )}
           <button
@@ -188,9 +229,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <aside className="sidebar">
       <div className="sidebar-list">
         <div className="sidebar-section-title">本地</div>
-        <div className="sidebar-row" onClick={onOpenLocalTerminal}>
-          <Terminal size={14} color="#38bdf8" />
-          <span>本地终端（PowerShell）</span>
+        <div
+          className={`sidebar-row ${isLocalSelected ? "selected" : ""}`}
+          style={{ justifyContent: "space-between" }}
+          onClick={onSelectLocalTerminal}
+          onDoubleClick={onOpenLocalTerminal}
+          title={localSessionCount > 0 ? "单击切换到本地终端（多个可循环切换），双击新开本地终端" : "单击或双击打开本地终端"}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <Terminal size={14} color="#38bdf8" />
+            <span style={{ fontWeight: isLocalSelected ? 600 : 400 }}>本地终端（PowerShell）</span>
+          </div>
+          {localSessionCount > 0 && (
+            <span className="badge-pill">
+              <span className="dot green" /> {localSessionCount}
+            </span>
+          )}
         </div>
 
         <div className="sidebar-section-title">未分组</div>

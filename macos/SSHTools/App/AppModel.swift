@@ -5,11 +5,23 @@ import SwiftUI
 /// 主窗口状态：会话库、已打开标签、编辑器和快速连接草稿。
 @MainActor
 final class AppModel: ObservableObject {
+    enum HostConnectionStatus {
+        case none
+        case connecting
+        case connected
+        case disconnected
+    }
+
     @Published var library = SessionLibrary()
     @Published var cloudSync = CloudSyncService()
     @Published var terminalPreferences = TerminalPreferences.shared
     @Published var tabs: [SSHSessionController] = []
-    @Published var selectedTabID: UUID?
+    @Published var selectedTabID: UUID? {
+        didSet {
+            syncSelectedHostFromActiveTab()
+        }
+    }
+    @Published var selectedHostID: UUID?
     @Published var editorSession: SSHSession?
     @Published var isCreatingSession = false
     @Published var groupNameDraft = ""
@@ -20,6 +32,7 @@ final class AppModel: ObservableObject {
     @Published var alertMessage: String?
 
     private var cancellables = Set<AnyCancellable>()
+    private var tabStateCancellables: [UUID: AnyCancellable] = [:]
 
     init() {
         // 会话库是独立的 ObservableObject，变化时要带动主窗口刷新。
@@ -131,9 +144,66 @@ final class AppModel: ObservableObject {
         }
 
         editorSession = nil
+        // 同步更新已打开同主机标签的名称与主机配置
+        let matchingTabs = tabs.filter { !$0.isLocal && $0.session.id == stored.id }
+        for (idx, tab) in matchingTabs.enumerated() {
+            tab.session = stored
+            tab.tabTitle = matchingTabs.count > 1 ? "\(stored.name) #\(idx + 1)" : stored.name
+        }
         if connectImmediately {
             openNewSession(for: stored, password: password, passphrase: passphrase)
         }
+    }
+
+    /// 切换当前控制台标签，并自动同步左侧主机列表高亮。
+    func selectTab(_ id: UUID?) {
+        selectedTabID = id
+    }
+
+    /// 单击左侧主机：选中高亮；若该主机已有打开的控制台会话则切换过去（多会话时可循环切换），不自动新建会话。
+    func selectHost(_ host: SSHSession) {
+        selectedHostID = host.id
+        let matching = tabs.filter { !$0.isLocal && $0.session.id == host.id }
+        guard !matching.isEmpty else { return }
+        if let currentID = selectedTabID,
+           let currentIdx = matching.firstIndex(where: { $0.id == currentID }),
+           matching.count > 1 {
+            selectedTabID = matching[(currentIdx + 1) % matching.count].id
+        } else {
+            selectedTabID = matching[0].id
+        }
+    }
+
+    /// 单击左侧「本地终端」：若已有本地终端标签则切换/循环切换；若尚无本地终端则直接打开一个。
+    func selectLocalTerminal() {
+        let localTabs = tabs.filter(\.isLocal)
+        guard !localTabs.isEmpty else {
+            openLocalTerminal()
+            return
+        }
+        if let currentID = selectedTabID,
+           let currentIdx = localTabs.firstIndex(where: { $0.id == currentID }),
+           localTabs.count > 1 {
+            selectedTabID = localTabs[(currentIdx + 1) % localTabs.count].id
+        } else {
+            selectedTabID = localTabs[0].id
+        }
+    }
+
+    private func syncSelectedHostFromActiveTab() {
+        guard let tab = selectedTab else { return }
+        if tab.isLocal {
+            selectedHostID = nil
+        } else {
+            selectedHostID = tab.session.id
+        }
+    }
+
+    private func observeTabState(_ controller: SSHSessionController) {
+        tabStateCancellables[controller.id] = controller.$state
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
     }
 
     /// 为指定主机新建一个独立会话标签（同一主机允许同时打开多个会话）。
@@ -151,6 +221,8 @@ final class AppModel: ObservableObject {
             controller.tabTitle = "\(host.name) #\(existingCount + 1)"
         }
         tabs.append(controller)
+        observeTabState(controller)
+        selectedHostID = host.id
         selectedTabID = controller.id
         controller.connect()
     }
@@ -173,6 +245,22 @@ final class AppModel: ObservableObject {
         tabs.filter { !$0.isLocal && $0.session.id == hostID }.count
     }
 
+    var localSessionCount: Int {
+        tabs.filter(\.isLocal).count
+    }
+
+    func hostConnectionStatus(for hostID: UUID) -> HostConnectionStatus {
+        let matching = tabs.filter { !$0.isLocal && $0.session.id == hostID }
+        guard !matching.isEmpty else { return .none }
+        if matching.contains(where: { if case .connected = $0.state { return true }; return false }) {
+            return .connected
+        }
+        if matching.contains(where: { if case .connecting = $0.state { return true }; return false }) {
+            return .connecting
+        }
+        return .disconnected
+    }
+
     func closeOtherTabs(keeping id: UUID) {
         let toClose = tabs.filter { $0.id != id }.map(\.id)
         for tabID in toClose {
@@ -185,6 +273,7 @@ final class AppModel: ObservableObject {
         let title = localCount == 0 ? "本地终端" : "本地终端 \(localCount + 1)"
         let controller = SSHSessionController(localName: title, workingDirectory: workingDirectory)
         tabs.append(controller)
+        observeTabState(controller)
         selectedTabID = controller.id
         controller.connect()
     }
@@ -192,6 +281,7 @@ final class AppModel: ObservableObject {
     func closeTab(_ id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs[index].disconnect(reason: "标签已关闭。")
+        tabStateCancellables.removeValue(forKey: id)
         tabs.remove(at: index)
         if selectedTabID == id {
             selectedTabID = tabs.last?.id
@@ -199,7 +289,10 @@ final class AppModel: ObservableObject {
     }
 
     func deleteSession(_ session: SSHSession) {
-        tabs.filter { $0.session.id == session.id }.forEach { closeTab($0.id) }
+        tabs.filter { !$0.isLocal && $0.session.id == session.id }.forEach { closeTab($0.id) }
+        if selectedHostID == session.id {
+            selectedHostID = nil
+        }
         library.deleteSession(id: session.id)
     }
 }
