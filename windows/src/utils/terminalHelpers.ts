@@ -24,6 +24,42 @@ export function detectDangerWarning(input: string): string | null {
   return null;
 }
 
+const PROMPT_REGEXES: RegExp[] = [
+  // PowerShell: PS C:\Users\name> cmd
+  /^PS\s+[^>]{1,200}>\s?(.*)$/,
+  // Windows CMD: C:\Users\name> cmd
+  /^[A-Za-z]:\\[^>]{0,200}>\s?(.*)$/,
+  // Oh-My-Zsh: ➜  dir git:(main) ✗ cmd
+  /^➜\s+\S+(?:\s+git:\([^)]+\)(?:\s+[✗✔×])?)?\s+(.*)$/,
+  // 常见 Linux/macOS bash/zsh 提示符（含可选 (venv) 前缀）: user@host:~$ cmd / [root@host dir]# cmd / user@mac dir % cmd
+  /^(?:\([^)]+\)\s*)*[^$#%\r\n]{0,140}[$#%]\s(.*)$/,
+  // Starship / Powerlevel10k / Fish Unicode 箭头提示符: ❯ cmd / λ cmd / » cmd
+  /^[^\r\n]{0,140}[❯λ»]\s+(.*)$/
+];
+
+/**
+ * 从终端当前光标所在行的原始文本中，剔除左侧 Shell 提示符，提取用户正在输入的实际命令行（保留末尾空格以触发参数提示）。
+ * 若当前行不是交互式 Shell 提示符行（如程序输出、密码输入等），返回 null。
+ */
+export function extractCommandFromTerminalLine(rawLine: string): string | null {
+  if (!rawLine) return null;
+  const lowerPrefix = rawLine.slice(0, 40).toLowerCase();
+  if (lowerPrefix.includes("password:") || lowerPrefix.includes("passphrase") || lowerPrefix.includes("[sudo]")) {
+    return null;
+  }
+  for (const re of PROMPT_REGEXES) {
+    const m = re.exec(rawLine);
+    if (m && m[1] !== undefined) {
+      const leadingTrimmed = m[1].replace(/^[ \t]+/, "");
+      const hadTrailingSpace = leadingTrimmed.endsWith(" ");
+      const core = leadingTrimmed.trim();
+      if (!core) return "";
+      return hadTrailingSpace ? `${core} ` : core;
+    }
+  }
+  return null;
+}
+
 export interface CommandUsageHint {
   command: string;
   syntax: string;

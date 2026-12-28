@@ -11,6 +11,7 @@ import {
   CommandArgSuggestion,
   CommandUsageHint,
   detectDangerWarning,
+  extractCommandFromTerminalLine,
   matchArgumentSuggestions,
   matchCommandUsageHint,
   matchInlineSuggestions,
@@ -142,25 +143,61 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       term.focus();
     });
 
-    term.onData((data) => {
-      if (!data.startsWith("\x1b")) {
-        for (const ch of data) {
-          const code = ch.charCodeAt(0);
-          if (code === 13 || code === 10) {
-            const executed = inputBufferRef.current.trim();
-            if (executed.length >= 2) {
-              historyRef.current = [...historyRef.current.filter((h) => h !== executed), executed].slice(-50);
-            }
-            inputBufferRef.current = "";
-          } else if (code === 3 || code === 21 || code === 4) {
-            inputBufferRef.current = "";
-          } else if (code === 127 || code === 8) {
-            inputBufferRef.current = inputBufferRef.current.slice(0, -1);
-          } else if (code >= 32 && code < 127 && inputBufferRef.current.length < 256) {
-            inputBufferRef.current += ch;
-          }
-        }
+    const syncLiveCursorLine = () => {
+      const buf = term.buffer.active;
+      if (buf.type === "alternate") {
+        inputBufferRef.current = "";
         refreshAdvisories();
+        return;
+      }
+      const absRow = buf.baseY + buf.cursorY;
+      const currentLine = buf.getLine(absRow);
+      if (!currentLine) return;
+
+      // 向上回溯拼接自动换行的完整逻辑行
+      let startRow = absRow;
+      let probe = currentLine;
+      while (startRow > 0 && probe.isWrapped) {
+        const prev = buf.getLine(startRow - 1);
+        if (!prev) break;
+        startRow -= 1;
+        probe = prev;
+      }
+
+      let combined = "";
+      for (let r = startRow; r < absRow; r++) {
+        const line = buf.getLine(r);
+        if (line) combined += line.translateToString(false);
+      }
+      if (buf.cursorX > 0) {
+        combined += currentLine.translateToString(false, 0, buf.cursorX);
+      }
+
+      const extracted = extractCommandFromTerminalLine(combined);
+      const nextValue = extracted ?? "";
+      if (nextValue !== inputBufferRef.current) {
+        inputBufferRef.current = nextValue;
+        refreshAdvisories();
+      }
+    };
+
+    term.onData((data) => {
+      // 仅在回车/中断键时记录历史并立即清空提示，实际输入内容以 xterm 光标行缓冲区为准
+      for (const ch of data) {
+        const code = ch.charCodeAt(0);
+        if (code === 13 || code === 10) {
+          const executed = inputBufferRef.current.trim();
+          if (executed.length >= 2) {
+            historyRef.current = [...historyRef.current.filter((h) => h !== executed), executed].slice(-50);
+          }
+          inputBufferRef.current = "";
+          refreshAdvisories();
+          break;
+        } else if (code === 3 || code === 21 || code === 4) {
+          inputBufferRef.current = "";
+          refreshAdvisories();
+          break;
+        }
       }
       sendToSession(data);
     });
@@ -191,7 +228,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         prefsRef.current.highlightingEnabled,
         prefsRef.current.enabledHighlightKinds
       );
-      term.write(out);
+      term.write(out, () => syncLiveCursorLine());
     });
 
     const resizeObserver = new ResizeObserver(() => {

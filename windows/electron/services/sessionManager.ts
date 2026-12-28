@@ -781,6 +781,55 @@ export class SessionManager {
     return outputPath;
   }
 
+  async getGitBranch(tabId: string, dirPath: string): Promise<string | null> {
+    const live = this.sessions.get(tabId);
+    if (!live || !dirPath) return null;
+
+    if (live.isLocal) {
+      let current = path.resolve(dirPath);
+      for (let i = 0; i < 64; i++) {
+        const dotGit = path.join(current, ".git");
+        if (fs.existsSync(dotGit)) {
+          try {
+            const stat = fs.statSync(dotGit);
+            let headPath: string;
+            if (stat.isDirectory()) {
+              headPath = path.join(dotGit, "HEAD");
+            } else {
+              const content = fs.readFileSync(dotGit, "utf8");
+              const firstLine = content.split(/\r?\n/)[0]?.trim() || "";
+              if (!firstLine.startsWith("gitdir:")) return null;
+              const rawDir = firstLine.slice("gitdir:".length).trim();
+              headPath = path.join(path.isAbsolute(rawDir) ? rawDir : path.resolve(current, rawDir), "HEAD");
+            }
+            const head = fs.readFileSync(headPath, "utf8").trim();
+            if (!head) return null;
+            if (head.startsWith("ref: refs/heads/")) return head.slice("ref: refs/heads/".length);
+            if (head.startsWith("ref: ")) return path.posix.basename(head.slice("ref: ".length));
+            return head.slice(0, 7);
+          } catch {
+            return null;
+          }
+        }
+        const parent = path.dirname(current);
+        if (parent === current) break;
+        current = parent;
+      }
+      return null;
+    }
+
+    if (!live.sshClient) return null;
+    const q = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
+    const inner = `cd ${q(dirPath)} 2>/dev/null && (git symbolic-ref --short HEAD 2>/dev/null || git rev-parse --short HEAD 2>/dev/null)`;
+    try {
+      const out = await this.execSSH(live.sshClient, `/bin/sh -c ${q(inner)}`);
+      const branch = (out.split(/\r?\n/)[0] || "").trim();
+      return branch || null;
+    } catch {
+      return null;
+    }
+  }
+
   async collectHostMonitor(tabId: string): Promise<HostMonitorSnapshot> {
     const live = this.sessions.get(tabId);
     if (!live) throw new Error("当前会话尚未连接。");

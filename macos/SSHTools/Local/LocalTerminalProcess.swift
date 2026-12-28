@@ -151,6 +151,23 @@ final class LocalTerminalProcess: @unchecked Sendable {
         }
     }
 
+    func currentWorkingDirectory() -> String? {
+        lock.lock()
+        let pid = childPID
+        lock.unlock()
+        guard pid > 0 else { return nil }
+        var pathInfo = proc_vnodepathinfo()
+        let expectedSize = Int32(MemoryLayout<proc_vnodepathinfo>.stride)
+        let result = proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &pathInfo, expectedSize)
+        guard result == expectedSize else { return nil }
+        return withUnsafePointer(to: &pathInfo.pvi_cdir.vip_path) { ptr in
+            ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { cStr in
+                let path = String(cString: cStr)
+                return path.isEmpty ? nil : path
+            }
+        }
+    }
+
     func resize(cols: Int, rows: Int) {
         let fd = currentMasterFD()
         guard fd >= 0 else { return }

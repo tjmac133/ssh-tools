@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Columns,
   CopyPlus,
+  GitBranch,
   Network,
   Palette,
   Plus,
@@ -39,6 +40,7 @@ interface SessionTab {
   state: "connecting" | "connected" | "disconnected" | "failed";
   statusText: string;
   cwd: string;
+  gitBranch?: string | null;
   followTerminal: boolean;
   activePanel: AuxiliaryPanel | null;
 }
@@ -298,6 +300,22 @@ export const App: React.FC = () => {
     setTabs((prev) => prev.map((t) => (t.id === tabId ? updater(t) : t)));
   };
 
+  const refreshGitBranchForTab = (tabId: string, dirPath: string) => {
+    if (!dirPath) return;
+    window.sshTools
+      .getGitBranch(tabId, dirPath)
+      .then((branch) => {
+        setTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, gitBranch: branch } : t)));
+      })
+      .catch(() => {});
+  };
+
+  // 当前活跃标签切换或目录变化时自动刷新 Git 分支
+  useEffect(() => {
+    if (!selectedTab || selectedTab.state !== "connected" || !selectedTab.cwd) return;
+    refreshGitBranchForTab(selectedTab.id, selectedTab.cwd);
+  }, [selectedTab?.id, selectedTab?.state, selectedTab?.cwd]);
+
   const startResizeSplit: React.MouseEventHandler<HTMLDivElement> = (e) => {
     e.preventDefault();
     const container = splitContainerRef.current;
@@ -519,6 +537,24 @@ export const App: React.FC = () => {
                       }`}
                     />
                     <span style={{ fontSize: 12 }}>{tab.statusText}</span>
+                    {tab.gitBranch && (
+                      <button
+                        className="ghost"
+                        style={{
+                          padding: "2px 8px",
+                          borderRadius: 999,
+                          background: "rgba(168, 85, 247, 0.16)",
+                          color: "#c084fc",
+                          fontSize: 11,
+                          fontWeight: 500
+                        }}
+                        onClick={() => refreshGitBranchForTab(tab.id, tab.cwd)}
+                        title={`当前 Git 分支：${tab.gitBranch}（点击刷新）`}
+                      >
+                        <GitBranch size={11} />
+                        <span className="mono">{tab.gitBranch}</span>
+                      </button>
+                    )}
                     <div style={{ flex: 1 }} />
 
                     <button

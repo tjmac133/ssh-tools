@@ -34,7 +34,7 @@
 - **连接保活（Keepalive）**：自动发送应用层/传输层保活心跳，避免长时间无操作被服务端或中间 NAT 断开。
 - **X11 图形界面转发**：单主机独立开关，勾选即可将远端 Linux GUI 程序画面转发至本地（macOS 自动探测 XQuartz `DISPLAY`，Windows 自动桥接本地 `127.0.0.1:6000` X Server）。
 - **主题与可读性**：内置 6 套精选配色主题（One Dark Pro、Tokyo Night、Dracula、Solarized Dark、Nord、GitHub Light）与字号调节；自动高亮错误、警告、成功、IP 及 HTTP 4xx/5xx 状态码（进入 `vim`/`htop` 等全屏 TUI 时自动暂停防花屏）。
-- **实时命令写法与参数补全**：输入常见运维命令（兼容 `sudo ` 前缀）时，终端上方自动展示**语法模板 + 高频参数速查条**、**上下文感知参数/子命令原地补全胶囊**（支持连续点选拼接参数，自动过滤已用参数）以及**写法推荐与会话历史**；同时支持终端右键复制/粘贴/全选/清屏与高危命令警示条。
+- **实时命令写法与参数补全**：直接定位终端当前光标所在行读取真实输入（完美兼容 Tab 补全、上下键历史、左右编辑与粘贴），自动展示**语法模板 + 高频参数速查条**、**上下文感知参数/子命令原地补全胶囊**以及**写法推荐与会话历史**；进入 Git 仓库目录时顶部状态栏自动显示当前 **Git 分支徽章**；同时支持终端右键复制/粘贴/全选/清屏与高危命令警示条。
 
 ### 3. SFTP 与本地文件浏览器
 - **全功能文件管理**：支持**新建文件夹**、**新建空文件**、**重命名**、**删除（支持非空目录递归删除）**、**修改权限（chmod 八进制及 755/644/600 快捷预设）**、**复制完整路径**、**文件夹递归下载**，以及**多选与跨目录打包压缩（`.tar.gz` / `.zip`）**。
@@ -59,11 +59,11 @@
 
 ## 安装与下载
 
-前往 [GitHub Releases](https://github.com/tjmac133/ssh-tools/releases) 下载最新正式版本（当前最新：`v1.0.3`）：
+前往 [GitHub Releases](https://github.com/tjmac133/ssh-tools/releases) 下载最新正式版本（当前最新：`v1.0.4`）：
 
-- **macOS（Apple Silicon / macOS 15+）**：下载 `SSHTools-1.0.3-macOS-arm64.dmg`，打开后将 `SSHTools.app` 拖入 `Applications`。
+- **macOS（Apple Silicon / macOS 15+）**：下载 `SSHTools-1.0.4-macOS-arm64.dmg`，打开后将 `SSHTools.app` 拖入 `Applications`。
   > **提示**：由于安装包采用本地 ad-hoc 签名，首次打开如提示“无法验证开发者”，请打开「系统设置 → 隐私与安全性」点击「仍要打开」，或在终端执行 `xattr -dr com.apple.quarantine /Applications/SSHTools.app`。
-- **Windows（64 位）**：下载 `SSH Tools Setup 1.0.3.exe`（标准安装版）或 `SSH Tools 1.0.3.exe`（免安装绿色便携版）。
+- **Windows（64 位）**：下载 `SSH Tools Setup 1.0.4.exe`（标准安装版）或 `SSH Tools 1.0.4.exe`（免安装绿色便携版）。
 
 ### X11 图形界面转发前置准备（可选）
 如需在 SSH 会话中运行远端 Linux 图形界面应用并在本机显示：

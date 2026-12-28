@@ -190,6 +190,9 @@ function registerIPC(): void {
       }
     ) => sessionManager.createArchive(payload.tabId, payload.paths, payload.outputDir, payload.archiveName, payload.format)
   );
+  ipcMain.handle("fs:gitBranch", (_evt, payload: { tabId: string; dirPath: string }) =>
+    sessionManager.getGitBranch(payload.tabId, payload.dirPath)
+  );
   ipcMain.handle("monitor:collect", (_evt, tabId: string) =>
     sessionManager.collectHostMonitor(tabId)
   );

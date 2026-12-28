@@ -63,8 +63,46 @@ struct TerminalHostView: NSViewRepresentable {
 
         func feed(_ bytes: [UInt8]) {
             Task { @MainActor [weak self] in
-                self?.terminal?.feed(byteArray: bytes[...])
+                guard let self, let terminal = self.terminal else { return }
+                terminal.feed(byteArray: bytes[...])
+                let cursorLine = Self.readCurrentCursorLine(from: terminal)
+                self.controller?.syncLiveTerminalLine(cursorLine)
             }
+        }
+
+        /// 直接从 SwiftTerm 缓冲区定位当前光标所在逻辑行（含自动换行拼接），读取光标前的真实内容。
+        @MainActor
+        private static func readCurrentCursorLine(from terminalView: TerminalView) -> String? {
+            let t = terminalView.getTerminal()
+            if t.isCurrentBufferAlternate {
+                return nil
+            }
+            let (cursorX, cursorY) = t.getCursorLocation()
+            guard cursorY >= 0, let currentLine = t.getLine(row: cursorY) else {
+                return nil
+            }
+
+            // 若当前命令因超宽自动换行，向上回溯拼接完整逻辑行
+            var startRow = cursorY
+            var probeLine = currentLine
+            while startRow > 0 && probeLine.isWrapped {
+                guard let prev = t.getLine(row: startRow - 1) else { break }
+                startRow -= 1
+                probeLine = prev
+            }
+
+            var combined = ""
+            if startRow < cursorY {
+                for row in startRow..<cursorY {
+                    if let line = t.getLine(row: row) {
+                        combined += line.translateToString(trimRight: false)
+                    }
+                }
+            }
+            if cursorX > 0 {
+                combined += currentLine.translateToString(trimRight: false, startCol: 0, endCol: cursorX)
+            }
+            return combined
         }
 
         func send(source: TerminalView, data: ArraySlice<UInt8>) {

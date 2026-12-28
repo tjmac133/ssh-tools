@@ -1,6 +1,6 @@
 {
   "name": "ssh-tools-windows",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "author": "SSH Tools Contributors",
   "license": "MIT",
   "description": "SSH Tools — Windows 桌面 SSH、SFTP 与本地终端客户端（与 macOS 版加密备份互通）",

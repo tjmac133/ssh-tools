@@ -367,6 +367,55 @@ enum CommandSafetyAdvisor {
         return nil
     }
 
+    private static let promptRegexes: [NSRegularExpression] = {
+        let patterns = [
+            // PowerShell: PS C:\Users\name> cmd
+            #"^PS\s+[^>]{1,200}>\s?(.*)$"#,
+            // Windows CMD: C:\Users\name> cmd
+            #"^[A-Za-z]:\\[^>]{0,200}>\s?(.*)$"#,
+            // Oh-My-Zsh robbyrussell 等主题: ➜  dir git:(main) ✗ cmd
+            #"^➜\s+\S+(?:\s+git:\([^)]+\)(?:\s+[✗✔×])?)?\s+(.*)$"#,
+            // 常见 Linux/macOS bash/zsh 提示符（含可选 (venv) 前缀）: user@host:~$ cmd / [root@host dir]# cmd / user@mac dir % cmd
+            #"^(?:\([^)]+\)\s*)*[^$#%\r\n]{0,140}[$#%]\s(.*)$"#,
+            // Starship / Powerlevel10k / Fish Unicode 箭头提示符: ❯ cmd / λ cmd / » cmd
+            #"^[^\r\n]{0,140}[❯λ»]\s+(.*)$"#
+        ]
+        return patterns.compactMap { try? NSRegularExpression(pattern: $0, options: []) }
+    }()
+
+    /// 从终端当前光标所在行的原始文本中，剔除左侧 Shell 提示符，提取用户正在输入的实际命令行（保留末尾空格以便触发参数提示）。
+    /// 若当前行不是交互式 Shell 提示符行（如程序输出、密码输入等），返回 nil。
+    static func extractCommand(fromTerminalLine rawLine: String) -> String? {
+        guard !rawLine.isEmpty else { return nil }
+        let nsLine = rawLine as NSString
+        let fullRange = NSRange(location: 0, length: nsLine.length)
+
+        // 过滤常见密码提示行，避免把密码当命令分析
+        let lowerPrefix = rawLine.prefix(40).lowercased()
+        if lowerPrefix.contains("password:") || lowerPrefix.contains("passphrase") || lowerPrefix.contains("[sudo]") {
+            return nil
+        }
+
+        for regex in promptRegexes {
+            if let match = regex.firstMatch(in: rawLine, options: [], range: fullRange),
+               match.numberOfRanges >= 2 {
+                let cmdRange = match.range(at: 1)
+                if cmdRange.location != NSNotFound {
+                    let extracted = nsLine.substring(with: cmdRange)
+                    // 仅保留末尾最多一个空格（用于感知“刚敲完空格”），去掉多余尾部空白
+                    let leadingTrimmed = extracted.drop(while: { $0 == " " || $0 == "\t" })
+                    let hadTrailingSpace = leadingTrimmed.last == " "
+                    let core = String(leadingTrimmed).trimmingCharacters(in: .whitespaces)
+                    if core.isEmpty {
+                        return ""
+                    }
+                    return hadTrailingSpace ? "\(core) " : core
+                }
+            }
+        }
+        return nil
+    }
+
     /// 去掉开头的 `sudo ` 等修饰前缀，提取实际主命令字符串用于写法匹配。
     private static func normalizedCommandInput(_ input: String) -> String {
         var trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)

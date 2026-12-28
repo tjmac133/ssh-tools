@@ -47,6 +47,7 @@ final class SSHSessionController: ObservableObject, Identifiable {
     @Published var credentialPrompt: CredentialPrompt?
     @Published var bannerMessage: String?
     @Published var currentDirectory: String = "."
+    @Published var currentGitBranch: String?
     @Published var files: [RemoteFileItem] = []
     @Published var archiveStagingItems: [RemoteFileItem] = []
     @Published var fileError: String?
@@ -82,6 +83,7 @@ final class SSHSessionController: ObservableObject, Identifiable {
     private var ptyTask: Task<Void, Never>?
     private var hostMonitorTask: Task<Void, Never>?
     private var keepAliveTask: Task<Void, Never>?
+    private var gitBranchTask: Task<Void, Never>?
     private var pendingPassword: String?
     private var pendingPassphrase: String?
     private var rememberPasswordChoice = false
@@ -307,11 +309,25 @@ final class SSHSessionController: ObservableObject, Identifiable {
         terminalSink?.feed(highlighted)
     }
 
-    private func trackInputLine(_ data: ArraySlice<UInt8>) {
-        // 忽略 ESC 转义序列（如方向键、功能键），避免污染行缓冲。
-        if data.first == 0x1B {
+    /// 接收终端缓冲区当前光标行的真实内容（自动兼容 Tab 补全、上下键历史、左右移动编辑与粘贴）。
+    func syncLiveTerminalLine(_ rawCursorLine: String?) {
+        guard let rawCursorLine,
+              let extracted = CommandSafetyAdvisor.extractCommand(fromTerminalLine: rawCursorLine) else {
+            inputLineBuffer = ""
+            commandWarning = nil
+            inlineCommandHint = nil
+            inlineArgumentSuggestions = []
+            inlineCommandSuggestions = []
             return
         }
+        if extracted != inputLineBuffer {
+            inputLineBuffer = extracted
+            refreshCommandAdvisories()
+        }
+    }
+
+    private func trackInputLine(_ data: ArraySlice<UInt8>) {
+        // 仅监听回车与中断键以记录历史并立即清空提示；实际行内容以终端光标行同步为准。
         for byte in data {
             switch byte {
             case 0x0D, 0x0A: // Enter
@@ -320,17 +336,10 @@ final class SSHSessionController: ObservableObject, Identifiable {
             case 0x03, 0x15, 0x04: // Ctrl+C, Ctrl+U, Ctrl+D
                 clearCommandTracking(recordHistory: false)
                 return
-            case 0x7F, 0x08: // Backspace / Delete
-                if !inputLineBuffer.isEmpty {
-                    inputLineBuffer.removeLast()
-                }
             default:
-                if byte >= 0x20, byte < 0x7F, inputLineBuffer.count < 256 {
-                    inputLineBuffer.append(Character(UnicodeScalar(byte)))
-                }
+                break
             }
         }
-        refreshCommandAdvisories()
     }
 
     /// 将点击的参数 / 子命令胶囊原地增量补全到控制台末尾（不清空前面已输入内容，不自动回车）。
@@ -383,12 +392,111 @@ final class SSHSessionController: ObservableObject, Identifiable {
                     commandHistory.removeFirst(commandHistory.count - 50)
                 }
             }
+            if isLocal {
+                // 本地终端零子进程探测真实进程工作目录与 .git/HEAD，兼容 cd / z / .. / gco 等任意别名
+                refreshGitBranch(delayNanoseconds: 250_000_000)
+            } else {
+                let lower = executed.lowercased()
+                if lower.hasPrefix("git ") || lower == "cd" || lower.hasPrefix("cd ") {
+                    refreshGitBranch(delayNanoseconds: 450_000_000)
+                }
+            }
         }
         inputLineBuffer = ""
         commandWarning = nil
         inlineCommandHint = nil
         inlineArgumentSuggestions = []
         inlineCommandSuggestions = []
+    }
+
+    /// 检测指定目录（默认当前终端/文件浏览目录）是否位于 Git 仓库中，若是则更新 `currentGitBranch`。
+    func refreshGitBranch(for directory: String? = nil, delayNanoseconds: UInt64 = 0) {
+        let targetDir = directory ?? lastTerminalDirectory ?? currentDirectory
+        guard !targetDir.isEmpty else {
+            currentGitBranch = nil
+            return
+        }
+        gitBranchTask?.cancel()
+        let generation = connectionGeneration
+        gitBranchTask = Task { [weak self] in
+            if delayNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: delayNanoseconds)
+            }
+            guard let self, !Task.isCancelled, self.connectionGeneration == generation else { return }
+
+            if self.isLocal {
+                let liveCWD = directory ?? self.localProcess?.currentWorkingDirectory() ?? targetDir
+                let expanded = (liveCWD as NSString).expandingTildeInPath
+                if directory == nil, let realCWD = self.localProcess?.currentWorkingDirectory(), realCWD != self.lastTerminalDirectory {
+                    self.lastTerminalDirectory = realCWD
+                    self.applyTerminalDirectoryIfNeeded(realCWD)
+                }
+                let branch = Self.detectLocalGitBranch(at: expanded)
+                guard !Task.isCancelled, self.connectionGeneration == generation else { return }
+                self.currentGitBranch = branch
+                return
+            }
+
+            guard let client = self.client else {
+                self.currentGitBranch = nil
+                return
+            }
+            let cmd = "/bin/sh -c \(Self.shellQuote("cd \(Self.shellQuote(targetDir)) 2>/dev/null && (git symbolic-ref --short HEAD 2>/dev/null || git rev-parse --short HEAD 2>/dev/null)"))"
+            do {
+                var buf = try await client.executeCommand(cmd, maxResponseSize: 1_024)
+                guard !Task.isCancelled, self.connectionGeneration == generation else { return }
+                let raw = (buf.readString(length: buf.readableBytes) ?? "")
+                    .split(whereSeparator: \.isNewline)
+                    .first
+                    .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+                self.currentGitBranch = raw.isEmpty ? nil : raw
+            } catch {
+                guard !Task.isCancelled, self.connectionGeneration == generation else { return }
+                self.currentGitBranch = nil
+            }
+        }
+    }
+
+    /// 本地零子进程读取 `.git/HEAD`（支持子目录向上查找及 worktree/submodule 的 `gitdir:` 文件）。
+    nonisolated private static func detectLocalGitBranch(at directory: String) -> String? {
+        let fm = FileManager.default
+        var current = URL(fileURLWithPath: directory).standardizedFileURL
+        for _ in 0..<64 {
+            let dotGit = current.appendingPathComponent(".git")
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: dotGit.path, isDirectory: &isDir) {
+                let headURL: URL
+                if isDir.boolValue {
+                    headURL = dotGit.appendingPathComponent("HEAD")
+                } else if let content = try? String(contentsOf: dotGit, encoding: .utf8),
+                          let firstLine = content.split(whereSeparator: \.isNewline).first,
+                          firstLine.hasPrefix("gitdir:") {
+                    let rawPath = firstLine.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let gitDirURL = rawPath.hasPrefix("/")
+                        ? URL(fileURLWithPath: rawPath)
+                        : current.appendingPathComponent(rawPath)
+                    headURL = gitDirURL.appendingPathComponent("HEAD")
+                } else {
+                    return nil
+                }
+
+                guard let head = try? String(contentsOf: headURL, encoding: .utf8)
+                    .trimmingCharacters(in: .whitespacesAndNewlines), !head.isEmpty else {
+                    return nil
+                }
+                if head.hasPrefix("ref: refs/heads/") {
+                    return String(head.dropFirst("ref: refs/heads/".count))
+                }
+                if head.hasPrefix("ref: ") {
+                    return (String(head.dropFirst("ref: ".count)) as NSString).lastPathComponent
+                }
+                return String(head.prefix(7))
+            }
+            let parent = current.deletingLastPathComponent()
+            if parent.path == current.path { break }
+            current = parent
+        }
+        return nil
     }
 
     func resizeTerminal(cols: Int, rows: Int) {
@@ -511,6 +619,7 @@ final class SSHSessionController: ObservableObject, Identifiable {
     private func rememberTerminalDirectory(_ path: String) {
         let resolved = RemotePath.normalize(path)
         lastTerminalDirectory = resolved
+        refreshGitBranch(for: resolved)
         applyTerminalDirectoryIfNeeded(resolved)
     }
 
@@ -1135,6 +1244,9 @@ final class SSHSessionController: ObservableObject, Identifiable {
         hostMonitorTask = nil
         keepAliveTask?.cancel()
         keepAliveTask = nil
+        gitBranchTask?.cancel()
+        gitBranchTask = nil
+        currentGitBranch = nil
         state = .disconnected(reason)
         bannerMessage = reason
         fileError = reason
@@ -1149,6 +1261,7 @@ final class SSHSessionController: ObservableObject, Identifiable {
                 files = items
                 currentDirectory = resolved
                 fileError = nil
+                refreshGitBranch(for: resolved)
             } catch {
                 fileError = "无法浏览目录：\(SSHConnector.describe(error))"
             }
@@ -1165,6 +1278,7 @@ final class SSHSessionController: ObservableObject, Identifiable {
             files = items
             currentDirectory = resolved
             fileError = nil
+            refreshGitBranch(for: resolved)
         } catch {
             fileError = "无法浏览目录：\(SSHConnector.describe(error))"
         }

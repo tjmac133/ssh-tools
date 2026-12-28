@@ -123,6 +123,27 @@ struct SessionWorkspaceView: View {
                 .frame(width: 8, height: 8)
             Text(statusText)
                 .font(.callout)
+            if let branch = controller.currentGitBranch {
+                Button {
+                    controller.refreshGitBranch()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.triangle.branch")
+                            .font(.caption2)
+                        Text(branch)
+                            .font(.system(.caption, design: .monospaced))
+                            .fontWeight(.medium)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .foregroundStyle(.purple)
+                    .background(Color.purple.opacity(0.14))
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("当前 Git 分支：\(branch)（点击刷新）")
+            }
             Spacer()
             Button {
                 model.duplicateTab(controller)

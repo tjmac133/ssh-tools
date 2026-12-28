@@ -86,6 +86,8 @@ const api = {
     archiveName: string,
     format: "tar.gz" | "zip"
   ) => ipcRenderer.invoke("fs:archive", { tabId, paths, outputDir, archiveName, format }) as Promise<string>,
+  getGitBranch: (tabId: string, dirPath: string) =>
+    ipcRenderer.invoke("fs:gitBranch", { tabId, dirPath }) as Promise<string | null>,
   collectHostMonitor: (tabId: string) =>
     ipcRenderer.invoke("monitor:collect", tabId) as Promise<HostMonitorSnapshot>,
 
