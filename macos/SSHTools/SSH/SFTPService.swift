@@ -190,6 +190,77 @@ actor SFTPService {
         try FileManager.default.moveItem(at: partURL, to: localURL)
     }
 
+    /// 递归下载远端目录到本地（跳过软链接防止死循环，每个文件自动复用分块断点续传）。
+    func downloadDirectory(
+        remotePath: String,
+        localURL: URL,
+        onProgress: (@Sendable (Int, Int, String) -> Void)? = nil
+    ) async throws -> Int {
+        var subdirs: [String] = []
+        var files: [(remotePath: String, relativePath: String)] = []
+        try await collectDirectoryEntries(
+            remoteDir: remotePath,
+            relativePrefix: "",
+            subdirs: &subdirs,
+            files: &files
+        )
+
+        try FileManager.default.createDirectory(at: localURL, withIntermediateDirectories: true)
+        for relDir in subdirs {
+            let dirURL = localURL.appendingPathComponent(relDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        }
+
+        let total = files.count
+        onProgress?(0, total, "")
+        for (index, entry) in files.enumerated() {
+            if Task.isCancelled { throw CancellationError() }
+            let targetFileURL = localURL.appendingPathComponent(entry.relativePath, isDirectory: false)
+            let parentDir = targetFileURL.deletingLastPathComponent()
+            if !FileManager.default.fileExists(atPath: parentDir.path) {
+                try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+            }
+            onProgress?(index, total, entry.relativePath)
+            try await download(remotePath: entry.remotePath, localURL: targetFileURL)
+            onProgress?(index + 1, total, entry.relativePath)
+        }
+        return total
+    }
+
+    private func collectDirectoryEntries(
+        remoteDir: String,
+        relativePrefix: String,
+        subdirs: inout [String],
+        files: inout [(remotePath: String, relativePath: String)]
+    ) async throws {
+        if Task.isCancelled { throw CancellationError() }
+        let listings = try await client.listDirectory(atPath: remoteDir)
+        for listing in listings {
+            for component in listing.components {
+                let name = component.filename
+                if name == "." || name == ".." { continue }
+                let mode = (component.attributes.permissions ?? 0) & 0o170000
+                let isSymlink = component.longname.hasPrefix("l") || mode == 0o120000
+                if isSymlink { continue }
+
+                let childRemote = RemotePath.join(remoteDir, name)
+                let childRel = relativePrefix.isEmpty ? name : "\(relativePrefix)/\(name)"
+                let isRealDir = component.longname.hasPrefix("d") || mode == 0o040000
+                if isRealDir {
+                    subdirs.append(childRel)
+                    try await collectDirectoryEntries(
+                        remoteDir: childRemote,
+                        relativePrefix: childRel,
+                        subdirs: &subdirs,
+                        files: &files
+                    )
+                } else {
+                    files.append((remotePath: childRemote, relativePath: childRel))
+                }
+            }
+        }
+    }
+
     func exists(_ path: String) async -> Bool {
         (try? await client.getAttributes(at: path)) != nil
     }

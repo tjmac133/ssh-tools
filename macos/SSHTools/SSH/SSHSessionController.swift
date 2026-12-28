@@ -12,6 +12,19 @@ final class SSHSessionController: ObservableObject, Identifiable {
         case commands
     }
 
+    enum ArchiveFormat: String, CaseIterable, Identifiable {
+        case tarGz = "tar.gz"
+        case zip = "zip"
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .tarGz: return ".tar.gz（推荐，通用）"
+            case .zip: return ".zip"
+            }
+        }
+    }
+
     enum Kind: Equatable {
         case ssh
         case local(shellPath: String, workingDirectory: String)
@@ -35,6 +48,7 @@ final class SSHSessionController: ObservableObject, Identifiable {
     @Published var bannerMessage: String?
     @Published var currentDirectory: String = "."
     @Published var files: [RemoteFileItem] = []
+    @Published var archiveStagingItems: [RemoteFileItem] = []
     @Published var fileError: String?
     @Published var isBrowsing = false
     @Published var transferStatus: String?
@@ -526,6 +540,178 @@ final class SSHSessionController: ObservableObject, Identifiable {
 
     func download(item: RemoteFileItem, to localURL: URL) {
         Task { await performDownload(item: item, localURL: localURL) }
+    }
+
+    func stageForArchive(_ items: [RemoteFileItem]) {
+        var added = 0
+        for item in items {
+            if !archiveStagingItems.contains(where: { $0.path == item.path }) {
+                archiveStagingItems.append(item)
+                added += 1
+            }
+        }
+        if added > 0 {
+            transferStatus = "已加入打包清单（新增 \(added) 项，共 \(archiveStagingItems.count) 项）"
+        } else {
+            transferStatus = "所选项目已在打包清单中（共 \(archiveStagingItems.count) 项）"
+        }
+    }
+
+    func unstageForArchive(path: String) {
+        archiveStagingItems.removeAll { $0.path == path }
+    }
+
+    func clearArchiveStaging() {
+        archiveStagingItems.removeAll()
+    }
+
+    func createArchive(
+        items: [RemoteFileItem],
+        archiveName: String,
+        format: ArchiveFormat,
+        clearStagingAfter: Bool
+    ) {
+        let trimmed = archiveName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !items.isEmpty else {
+            fileError = "请先选择至少一个文件或文件夹。"
+            return
+        }
+        guard !trimmed.isEmpty, !trimmed.contains("/") else {
+            fileError = "压缩包文件名无效。"
+            return
+        }
+        let ext = ".\(format.rawValue)"
+        let finalName = trimmed.lowercased().hasSuffix(ext) ? trimmed : "\(trimmed)\(ext)"
+        let outputPath = isLocal
+            ? RemotePath.join((currentDirectory as NSString).expandingTildeInPath, finalName)
+            : RemotePath.join(currentDirectory, finalName)
+
+        let resolvedPaths = items.map { item -> String in
+            isLocal ? (item.path as NSString).expandingTildeInPath : item.path
+        }
+        let (baseDir, relPaths) = Self.computeArchiveBaseAndRelatives(paths: resolvedPaths)
+
+        fileError = nil
+        transferStatus = "正在打包 \(finalName)（共 \(items.count) 项）…"
+
+        Task {
+            do {
+                if isLocal {
+                    try await Self.runLocalArchive(
+                        baseDir: baseDir,
+                        relativePaths: relPaths,
+                        outputPath: outputPath,
+                        format: format
+                    )
+                } else {
+                    guard let client else { throw SSHToolsError.notConnected }
+                    let cmd = Self.buildRemoteArchiveCommand(
+                        baseDir: baseDir,
+                        relativePaths: relPaths,
+                        outputPath: outputPath,
+                        format: format
+                    )
+                    var outBuffer = try await client.executeCommand(cmd, maxResponseSize: 64_000)
+                    let output = outBuffer.readString(length: outBuffer.readableBytes) ?? ""
+                    if output.contains("__SSHTOOLS_ARCHIVE_ERR__") {
+                        let detail = output.replacingOccurrences(of: "__SSHTOOLS_ARCHIVE_ERR__", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        throw SSHToolsError.transferFailed(detail.isEmpty ? "远端打包命令执行失败。" : detail)
+                    }
+                }
+                if clearStagingAfter {
+                    archiveStagingItems.removeAll()
+                }
+                transferStatus = "已生成压缩包：\(finalName)（含 \(items.count) 项）"
+                await loadDirectory(currentDirectory)
+            } catch {
+                transferStatus = nil
+                fileError = "打包失败：\(SSHConnector.describe(error))"
+            }
+        }
+    }
+
+    /// 计算跨目录路径列表的最长公共父目录与对应相对路径，保证解压层级干净且无绝对路径风险。
+    nonisolated private static func computeArchiveBaseAndRelatives(paths: [String]) -> (baseDir: String, relativePaths: [String]) {
+        let normalized = paths.map { p -> String in
+            var s = p
+            while s.count > 1 && s.hasSuffix("/") { s.removeLast() }
+            return s
+        }
+        let parentComponentsList: [[String]] = normalized.map { p in
+            let parent = (p as NSString).deletingLastPathComponent
+            let parts = parent.split(separator: "/").map(String.init)
+            return parts
+        }
+        var common = parentComponentsList.first ?? []
+        for parts in parentComponentsList.dropFirst() {
+            var idx = 0
+            while idx < common.count && idx < parts.count && common[idx] == parts[idx] {
+                idx += 1
+            }
+            common = Array(common.prefix(idx))
+        }
+        let baseDir = common.isEmpty ? "/" : "/" + common.joined(separator: "/")
+        let prefix = baseDir == "/" ? "/" : baseDir + "/"
+        let relatives = normalized.map { p -> String in
+            if p.hasPrefix(prefix) {
+                let rel = String(p.dropFirst(prefix.count))
+                return rel.isEmpty ? "." : rel
+            }
+            return p.hasPrefix("/") ? String(p.dropFirst()) : p
+        }
+        return (baseDir, relatives)
+    }
+
+    nonisolated private static func shellQuote(_ value: String) -> String {
+        "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
+    }
+
+    nonisolated private static func buildRemoteArchiveCommand(
+        baseDir: String,
+        relativePaths: [String],
+        outputPath: String,
+        format: ArchiveFormat
+    ) -> String {
+        let quotedRels = relativePaths.map(shellQuote).joined(separator: " ")
+        let cdCmd = "cd \(shellQuote(baseDir))"
+        let core: String
+        switch format {
+        case .tarGz:
+            core = "\(cdCmd) && tar -czf \(shellQuote(outputPath)) -- \(quotedRels)"
+        case .zip:
+            core = "\(cdCmd) && (command -v zip >/dev/null 2>&1 || { echo '远端主机未安装 zip 命令，请改用 .tar.gz 格式。'; exit 127; }) && zip -r \(shellQuote(outputPath)) \(quotedRels)"
+        }
+        return "/bin/sh -c \(shellQuote("(\(core)) 2>&1 || { echo '__SSHTOOLS_ARCHIVE_ERR__'; }"))"
+    }
+
+    nonisolated private static func runLocalArchive(
+        baseDir: String,
+        relativePaths: [String],
+        outputPath: String,
+        format: ArchiveFormat
+    ) async throws {
+        try await Task.detached(priority: .userInitiated) {
+            let process = Process()
+            process.currentDirectoryURL = URL(fileURLWithPath: baseDir)
+            switch format {
+            case .tarGz:
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+                process.arguments = ["-czf", outputPath, "--"] + relativePaths
+            case .zip:
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+                process.arguments = ["-r", outputPath] + relativePaths
+            }
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            try process.run()
+            process.waitUntilExit()
+            if process.terminationStatus != 0 {
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                let msg = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                throw SSHToolsError.transferFailed(msg.isEmpty ? "本地打包失败（退出码 \(process.terminationStatus)）。" : msg)
+            }
+        }.value
     }
 
     func createDirectory(named name: String) {
@@ -1029,8 +1215,13 @@ final class SSHSessionController: ObservableObject, Identifiable {
 
     private func performDownload(item: RemoteFileItem, localURL: URL) async {
         if isLocal {
+            let sourcePath = (item.path as NSString).expandingTildeInPath
+            if item.isDirectory && (localURL.path == sourcePath || localURL.path.hasPrefix(sourcePath + "/")) {
+                fileError = "不能将文件夹复制到其自身目录内部。"
+                return
+            }
             do {
-                try LocalFileService.copyFile(from: URL(fileURLWithPath: item.path), to: localURL.path)
+                try LocalFileService.copyFile(from: URL(fileURLWithPath: sourcePath), to: localURL.path)
                 transferStatus = "已复制到 \(localURL.path)"
             } catch {
                 fileError = "复制失败：\(SSHConnector.describe(error))"
@@ -1039,18 +1230,45 @@ final class SSHSessionController: ObservableObject, Identifiable {
         }
         guard let sftp else { return }
         let accessed = localURL.startAccessingSecurityScopedResource()
+        let parentAccessed = localURL.deletingLastPathComponent().startAccessingSecurityScopedResource()
         defer {
             if accessed {
                 localURL.stopAccessingSecurityScopedResource()
             }
+            if parentAccessed {
+                localURL.deletingLastPathComponent().stopAccessingSecurityScopedResource()
+            }
         }
-        let fileName = item.name
-        transferStatus = "正在下载 \(fileName)…"
+        let itemName = item.name
+        if item.isDirectory {
+            transferStatus = "正在扫描目录 \(itemName)…"
+            do {
+                let count = try await sftp.downloadDirectory(remotePath: item.path, localURL: localURL) { [weak self] done, total, relPath in
+                    let text: String
+                    if total == 0 {
+                        text = "正在创建空目录 \(itemName)…"
+                    } else if relPath.isEmpty {
+                        text = "正在下载目录 \(itemName)（共 \(total) 个文件）…"
+                    } else {
+                        text = "正在下载目录 \(itemName)（\(done)/\(total)）：\(relPath)"
+                    }
+                    Task { @MainActor [weak self] in
+                        self?.transferStatus = text
+                    }
+                }
+                transferStatus = "已下载目录 \(itemName)（共 \(count) 个文件）到 \(localURL.path)"
+            } catch {
+                transferStatus = nil
+                fileError = "目录下载中断（已保留未完成文件断点，再次下载可续传）：\(SSHConnector.describe(error))"
+            }
+            return
+        }
+        transferStatus = "正在下载 \(itemName)…"
         do {
             try await sftp.download(remotePath: item.path, localURL: localURL) { [weak self] done, total, resumed in
                 let text = Self.formatTransferProgress(
                     action: resumed ? "续传下载" : "正在下载",
-                    name: fileName,
+                    name: itemName,
                     done: done,
                     total: total
                 )

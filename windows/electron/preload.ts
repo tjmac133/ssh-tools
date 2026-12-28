@@ -67,6 +67,8 @@ const api = {
     ipcRenderer.invoke("fs:upload", { tabId, localPath, remoteDir }) as Promise<void>,
   downloadFile: (tabId: string, remotePath: string, localPath: string) =>
     ipcRenderer.invoke("fs:download", { tabId, remotePath, localPath }) as Promise<void>,
+  downloadDirectory: (tabId: string, remoteDir: string, localParentDir: string) =>
+    ipcRenderer.invoke("fs:downloadDir", { tabId, remoteDir, localParentDir }) as Promise<{ files: number; targetDir: string }>,
   createDirectory: (tabId: string, parentDir: string, name: string) =>
     ipcRenderer.invoke("fs:mkdir", { tabId, parentDir, name }) as Promise<void>,
   createFile: (tabId: string, parentDir: string, name: string) =>
@@ -77,6 +79,13 @@ const api = {
     ipcRenderer.invoke("fs:delete", { tabId, path, isDirectory }) as Promise<void>,
   chmodEntry: (tabId: string, path: string, octal: string) =>
     ipcRenderer.invoke("fs:chmod", { tabId, path, octal }) as Promise<void>,
+  createArchive: (
+    tabId: string,
+    paths: string[],
+    outputDir: string,
+    archiveName: string,
+    format: "tar.gz" | "zip"
+  ) => ipcRenderer.invoke("fs:archive", { tabId, paths, outputDir, archiveName, format }) as Promise<string>,
   collectHostMonitor: (tabId: string) =>
     ipcRenderer.invoke("monitor:collect", tabId) as Promise<HostMonitorSnapshot>,
 
@@ -84,6 +93,8 @@ const api = {
     ipcRenderer.invoke("dialog:pickFiles", options) as Promise<string[]>,
   saveFile: (options?: { title?: string; defaultName?: string }) =>
     ipcRenderer.invoke("dialog:saveFile", options) as Promise<string | null>,
+  pickDirectory: (options?: { title?: string }) =>
+    ipcRenderer.invoke("dialog:pickDirectory", options) as Promise<string | null>,
   openExternal: (url: string) => ipcRenderer.invoke("shell:openExternal", url),
   fileExists: (p: string) => ipcRenderer.invoke("fs:exists", p) as Promise<boolean>,
 

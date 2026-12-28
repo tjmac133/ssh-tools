@@ -2,11 +2,11 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// SSH 连上后的远端目录浏览、打开文本、上传下载。
+/// SSH 连上后的远端目录浏览、多选、跨目录打包压缩、打开文本、上传下载。
 struct FileBrowserView: View {
     @ObservedObject var controller: SSHSessionController
     @State private var pathDraft = ""
-    @State private var selectedItem: RemoteFileItem?
+    @State private var selectedIDs: Set<String> = []
     @State private var showNewFolderSheet = false
     @State private var showNewFileSheet = false
     @State private var nameInput = ""
@@ -14,6 +14,16 @@ struct FileBrowserView: View {
     @State private var chmodTargetItem: RemoteFileItem?
     @State private var chmodInput = "755"
     @State private var deletingItem: RemoteFileItem?
+    @State private var showStagingPopover = false
+    @State private var archiveTargets: [RemoteFileItem] = []
+    @State private var archiveClearStaging = false
+    @State private var showArchiveSheet = false
+    @State private var archiveNameInput = ""
+    @State private var archiveFormat: SSHSessionController.ArchiveFormat = .tarGz
+
+    private var selectedItems: [RemoteFileItem] {
+        controller.files.filter { selectedIDs.contains($0.id) }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -56,6 +66,18 @@ struct FileBrowserView: View {
                 .disabled(!controller.isConnected)
                 .help("新建文件")
 
+                Button {
+                    if !selectedItems.isEmpty {
+                        openArchiveSheet(for: selectedItems, clearStaging: false)
+                    } else if !controller.archiveStagingItems.isEmpty {
+                        openArchiveSheet(for: controller.archiveStagingItems, clearStaging: true)
+                    }
+                } label: {
+                    Image(systemName: "archivebox")
+                }
+                .disabled(!controller.isConnected || (selectedItems.isEmpty && controller.archiveStagingItems.isEmpty))
+                .help("快速压缩所选项目或打包清单")
+
                 Button("上传…") { pickUpload() }
                     .disabled(!controller.isConnected)
                 Toggle("跟随终端", isOn: Binding(
@@ -86,18 +108,22 @@ struct FileBrowserView: View {
                     .padding()
             }
 
-            Table(controller.files, selection: Binding(
-                get: { selectedItem?.id },
-                set: { id in selectedItem = controller.files.first { $0.id == id } }
-            )) {
+            Table(controller.files, selection: $selectedIDs) {
                 TableColumn("名称") { item in
                     let style = FileVisualStyle.resolve(for: item)
+                    let isStaged = controller.archiveStagingItems.contains { $0.path == item.path }
                     HStack(spacing: 6) {
                         Image(systemName: style.icon)
                             .foregroundStyle(style.color)
                             .frame(width: 16)
                         Text(item.name)
                             .foregroundStyle(style.textColor)
+                        if isStaged {
+                            Image(systemName: "archivebox.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                                .help("已在跨目录打包清单中")
+                        }
                     }
                     .opacity(item.name.hasPrefix(".") ? 0.72 : 1.0)
                 }
@@ -105,12 +131,34 @@ struct FileBrowserView: View {
                 TableColumn("修改时间", value: \.modifiedText)
             }
             .contextMenu(forSelectionType: RemoteFileItem.ID.self) { ids in
-                if let item = controller.files.first(where: { ids.contains($0.id) }) {
+                let picked = controller.files.filter { ids.contains($0.id) }
+                if picked.count > 1 {
+                    Button("加入跨目录打包清单（\(picked.count) 项）") {
+                        controller.stageForArchive(picked)
+                    }
+                    Button("快速压缩所选 \(picked.count) 项…") {
+                        openArchiveSheet(for: picked, clearStaging: false)
+                    }
+                    Divider()
+                    Button("复制所有路径") {
+                        let text = picked.map(\.path).joined(separator: "\n")
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                        controller.transferStatus = "已复制 \(picked.count) 条路径"
+                    }
+                } else if let item = picked.first {
                     Button(item.isDirectory ? "打开目录" : "打开文本") {
                         controller.openItem(item)
                     }
-                    if !item.isDirectory {
-                        Button("下载…") { pickDownload(item) }
+                    Button(item.isDirectory ? "下载文件夹…" : "下载…") {
+                        pickDownload(item)
+                    }
+                    Divider()
+                    Button("加入跨目录打包清单") {
+                        controller.stageForArchive([item])
+                    }
+                    Button("快速压缩…") {
+                        openArchiveSheet(for: [item], clearStaging: false)
                     }
                     Divider()
                     Button("重命名…") {
@@ -148,12 +196,16 @@ struct FileBrowserView: View {
                     }
                 }
             } primaryAction: { ids in
-                if let item = controller.files.first(where: { ids.contains($0.id) }) {
+                if ids.count == 1, let item = controller.files.first(where: { ids.contains($0.id) }) {
                     controller.openItem(item)
                 }
             }
             .onDrop(of: [UTType.fileURL], isTargeted: nil) { providers in
                 handleDrop(providers)
+            }
+
+            if !controller.archiveStagingItems.isEmpty {
+                archiveStagingBar
             }
 
             if let status = controller.transferStatus {
@@ -166,6 +218,7 @@ struct FileBrowserView: View {
         .onAppear { pathDraft = controller.currentDirectory }
         .onChange(of: controller.currentDirectory) { _, newValue in
             pathDraft = newValue
+            selectedIDs.removeAll()
         }
         .sheet(isPresented: $showNewFolderSheet) {
             singleInputSheet(title: "新建文件夹", placeholder: "输入文件夹名称", buttonTitle: "创建") {
@@ -216,6 +269,9 @@ struct FileBrowserView: View {
             .padding(24)
             .frame(width: 360)
         }
+        .sheet(isPresented: $showArchiveSheet) {
+            archiveSheet
+        }
         .alert("确认删除？", isPresented: Binding(
             get: { deletingItem != nil },
             set: { if !$0 { deletingItem = nil } }
@@ -234,6 +290,155 @@ struct FileBrowserView: View {
                      : "确定要永久删除文件「\(target.name)」吗？此操作不可撤销。")
             }
         }
+    }
+
+    private var archiveStagingBar: some View {
+        let dirCount = Set(controller.archiveStagingItems.map { ($0.path as NSString).deletingLastPathComponent }).count
+        return HStack(spacing: 8) {
+            Image(systemName: "archivebox.fill")
+                .foregroundStyle(.orange)
+            Text("跨目录打包清单：\(controller.archiveStagingItems.count) 项（\(dirCount) 个目录）")
+                .font(.caption)
+                .lineLimit(1)
+            Spacer()
+            Button("查看清单") {
+                showStagingPopover.toggle()
+            }
+            .controlSize(.small)
+            .popover(isPresented: $showStagingPopover) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("待打包项目（\(controller.archiveStagingItems.count)）")
+                            .font(.headline)
+                        Spacer()
+                        Button("清空") {
+                            controller.clearArchiveStaging()
+                            showStagingPopover = false
+                        }
+                        .controlSize(.small)
+                    }
+                    Divider()
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(controller.archiveStagingItems) { item in
+                                HStack(spacing: 6) {
+                                    Image(systemName: item.isDirectory ? "folder.fill" : "doc")
+                                        .foregroundStyle(item.isDirectory ? .blue : .secondary)
+                                    Text(item.path)
+                                        .font(.caption.monospaced())
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Spacer()
+                                    Button {
+                                        controller.unstageForArchive(path: item.path)
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 220)
+                }
+                .padding(12)
+                .frame(width: 380)
+            }
+            Button("清空") {
+                controller.clearArchiveStaging()
+            }
+            .controlSize(.small)
+            Button("打包压缩…") {
+                openArchiveSheet(for: controller.archiveStagingItems, clearStaging: true)
+            }
+            .controlSize(.small)
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.orange.opacity(0.10))
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    private var archiveSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("创建压缩包")
+                .font(.title3)
+            Text("输出目录：\(controller.currentDirectory)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Picker("压缩格式", selection: $archiveFormat) {
+                ForEach(SSHSessionController.ArchiveFormat.allCases) { fmt in
+                    Text(fmt.title).tag(fmt)
+                }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: archiveFormat) { _, newFmt in
+                let stripped = archiveNameInput
+                    .replacingOccurrences(of: ".tar.gz", with: "", options: [.caseInsensitive, .anchored, .backwards])
+                    .replacingOccurrences(of: ".zip", with: "", options: [.caseInsensitive, .anchored, .backwards])
+                archiveNameInput = "\(stripped).\(newFmt.rawValue)"
+            }
+
+            TextField("压缩包文件名", text: $archiveNameInput)
+                .textFieldStyle(.roundedBorder)
+
+            Text("包含项目（\(archiveTargets.count) 项，自动保留跨目录相对层级）：")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(archiveTargets) { item in
+                        HStack(spacing: 6) {
+                            Image(systemName: item.isDirectory ? "folder.fill" : "doc")
+                                .font(.caption)
+                                .foregroundStyle(item.isDirectory ? .blue : .secondary)
+                            Text(item.path)
+                                .font(.caption.monospaced())
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 140)
+            .padding(8)
+            .background(Color.secondary.opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+
+            HStack {
+                Spacer()
+                Button("取消") { showArchiveSheet = false }
+                Button("开始打包") {
+                    controller.createArchive(
+                        items: archiveTargets,
+                        archiveName: archiveNameInput,
+                        format: archiveFormat,
+                        clearStagingAfter: archiveClearStaging
+                    )
+                    showArchiveSheet = false
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(archiveNameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(width: 440)
+    }
+
+    private func openArchiveSheet(for items: [RemoteFileItem], clearStaging: Bool) {
+        archiveTargets = items
+        archiveClearStaging = clearStaging
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let stamp = formatter.string(from: Date())
+        let baseName = items.count == 1 ? items[0].name : "archive-\(stamp)"
+        archiveNameInput = "\(baseName).\(archiveFormat.rawValue)"
+        showArchiveSheet = true
     }
 
     private func singleInputSheet(
@@ -272,6 +477,20 @@ struct FileBrowserView: View {
     }
 
     private func pickDownload(_ item: RemoteFileItem) {
+        if item.isDirectory {
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.canCreateDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.prompt = "下载到此目录"
+            panel.message = "选择保存位置（将在所选目录内创建「\(item.name)」文件夹并递归下载）"
+            if panel.runModal() == .OK, let dirURL = panel.url {
+                let targetURL = dirURL.appendingPathComponent(item.name, isDirectory: true)
+                controller.download(item: item, to: targetURL)
+            }
+            return
+        }
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = item.name

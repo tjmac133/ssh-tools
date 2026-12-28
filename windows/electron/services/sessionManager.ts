@@ -1,3 +1,4 @@
+import { execFile } from "child_process";
 import crypto from "crypto";
 import fs from "fs";
 import net from "net";
@@ -522,6 +523,88 @@ export class SessionManager {
     fs.renameSync(partPath, localPath);
   }
 
+  async downloadDirectory(
+    tabId: string,
+    remoteDir: string,
+    localParentDir: string
+  ): Promise<{ files: number; targetDir: string }> {
+    const live = this.sessions.get(tabId);
+    if (!live) throw new Error("当前会话尚未连接。");
+    const cleanRemote = remoteDir.replace(/[\\/]+$/, "");
+    const dirName = (live.isLocal ? path.basename(cleanRemote) : path.posix.basename(cleanRemote)) || "folder";
+    const targetDir = path.join(localParentDir, dirName);
+
+    if (live.isLocal) {
+      const resolvedSrc = path.resolve(remoteDir);
+      const resolvedDst = path.resolve(targetDir);
+      if (resolvedDst === resolvedSrc || resolvedDst.startsWith(resolvedSrc + path.sep)) {
+        throw new Error("不能将文件夹复制到其自身目录内部。");
+      }
+      fs.cpSync(resolvedSrc, resolvedDst, { recursive: true, force: true });
+      const countLocalFiles = (dir: string): number => {
+        let count = 0;
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (entry.isSymbolicLink()) continue;
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) count += countLocalFiles(full);
+          else count += 1;
+        }
+        return count;
+      };
+      return { files: countLocalFiles(resolvedDst), targetDir: resolvedDst };
+    }
+
+    const sftp = live.sftp!;
+    const subdirs: string[] = [];
+    const files: Array<{ remotePath: string; relPath: string }> = [];
+
+    const walk = async (curRemote: string, relPrefix: string): Promise<void> => {
+      const list = await new Promise<any[]>((resolve, reject) => {
+        sftp.readdir(curRemote, (err, entries) => (err ? reject(err) : resolve(entries || [])));
+      });
+      for (const entry of list) {
+        const name = entry.filename;
+        if (!name || name === "." || name === "..") continue;
+        const mode = (entry.attrs?.mode ?? 0) & 0o170000;
+        const isSymlink = entry.longname?.startsWith("l") || mode === 0o120000;
+        if (isSymlink) continue;
+
+        const childRemote = curRemote === "/" ? `/${name}` : `${curRemote}/${name}`;
+        const childRel = relPrefix ? `${relPrefix}/${name}` : name;
+        const isDir = entry.longname?.startsWith("d") || mode === 0o040000;
+        if (isDir) {
+          subdirs.push(childRel);
+          await walk(childRemote, childRel);
+        } else {
+          files.push({ remotePath: childRemote, relPath: childRel });
+        }
+      }
+    };
+
+    await walk(cleanRemote || "/", "");
+
+    fs.mkdirSync(targetDir, { recursive: true });
+    for (const relDir of subdirs) {
+      fs.mkdirSync(path.join(targetDir, ...relDir.split("/")), { recursive: true });
+    }
+
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const localFile = path.join(targetDir, ...f.relPath.split("/"));
+      fs.mkdirSync(path.dirname(localFile), { recursive: true });
+      this.emit("session:transferProgress", {
+        tabId,
+        action: `目录下载 (${i + 1}/${files.length})`,
+        fileName: f.relPath,
+        done: i,
+        total: files.length
+      });
+      await this.downloadFile(tabId, f.remotePath, localFile);
+    }
+
+    return { files: files.length, targetDir };
+  }
+
   async createDirectory(tabId: string, parentDir: string, name: string): Promise<void> {
     const live = this.sessions.get(tabId);
     if (!live) throw new Error("当前会话尚未连接。");
@@ -621,6 +704,81 @@ export class SessionManager {
     await new Promise<void>((resolve, reject) => {
       sftp.rmdir(dirPath, (err) => (err ? reject(err) : resolve()));
     });
+  }
+
+  async createArchive(
+    tabId: string,
+    paths: string[],
+    outputDir: string,
+    archiveName: string,
+    format: "tar.gz" | "zip"
+  ): Promise<string> {
+    const live = this.sessions.get(tabId);
+    if (!live) throw new Error("当前会话尚未连接。");
+    if (!paths.length) throw new Error("请先选择至少一个文件或文件夹。");
+    const trimmed = archiveName.trim();
+    if (!trimmed || trimmed.includes("/") || trimmed.includes("\\")) {
+      throw new Error("压缩包文件名无效。");
+    }
+    const ext = `.${format}`;
+    const finalName = trimmed.toLowerCase().endsWith(ext) ? trimmed : `${trimmed}${ext}`;
+
+    if (live.isLocal) {
+      const resolved = paths.map((p) => path.resolve(p));
+      const parents = resolved.map((p) => path.dirname(p));
+      let baseDir = parents[0];
+      for (const p of parents.slice(1)) {
+        const a = baseDir.split(path.sep);
+        const b = p.split(path.sep);
+        let idx = 0;
+        while (idx < a.length && idx < b.length && a[idx].toLowerCase() === b[idx].toLowerCase()) {
+          idx += 1;
+        }
+        baseDir = idx === 0 ? path.parse(baseDir).root : a.slice(0, idx).join(path.sep) || path.parse(baseDir).root;
+      }
+      const relPaths = resolved.map((p) => path.relative(baseDir, p) || ".");
+      const outputPath = path.join(outputDir, finalName);
+      const args = format === "tar.gz" ? ["-czf", outputPath, ...relPaths] : ["-a", "-cf", outputPath, ...relPaths];
+      await new Promise<void>((resolve, reject) => {
+        execFile("tar", args, { cwd: baseDir }, (err, _stdout, stderr) => {
+          if (err) reject(new Error(stderr?.trim() || err.message));
+          else resolve();
+        });
+      });
+      return outputPath;
+    }
+
+    const normalized = paths.map((p) => (p.length > 1 ? p.replace(/\/+$/, "") : p));
+    const parentPartsList = normalized.map((p) => {
+      const parent = path.posix.dirname(p);
+      return parent.split("/").filter(Boolean);
+    });
+    let common = parentPartsList[0] ?? [];
+    for (const parts of parentPartsList.slice(1)) {
+      let idx = 0;
+      while (idx < common.length && idx < parts.length && common[idx] === parts[idx]) {
+        idx += 1;
+      }
+      common = common.slice(0, idx);
+    }
+    const baseDir = common.length === 0 ? "/" : `/${common.join("/")}`;
+    const prefix = baseDir === "/" ? "/" : `${baseDir}/`;
+    const relPaths = normalized.map((p) => (p.startsWith(prefix) ? p.slice(prefix.length) || "." : p.replace(/^\/+/, "")));
+    const outputPath = outputDir === "/" ? `/${finalName}` : `${outputDir.replace(/\/+$/, "")}/${finalName}`;
+
+    const q = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
+    const quotedRels = relPaths.map(q).join(" ");
+    const core =
+      format === "tar.gz"
+        ? `cd ${q(baseDir)} && tar -czf ${q(outputPath)} -- ${quotedRels}`
+        : `cd ${q(baseDir)} && (command -v zip >/dev/null 2>&1 || { echo '远端主机未安装 zip 命令，请改用 .tar.gz 格式。'; exit 127; }) && zip -r ${q(outputPath)} ${quotedRels}`;
+    const wrapped = `(${core}) 2>&1 || { echo '__SSHTOOLS_ARCHIVE_ERR__'; }`;
+    const out = await this.execSSH(live.sshClient!, `/bin/sh -c ${q(wrapped)}`);
+    if (out.includes("__SSHTOOLS_ARCHIVE_ERR__")) {
+      const detail = out.replace(/__SSHTOOLS_ARCHIVE_ERR__/g, "").trim();
+      throw new Error(detail || "远端打包命令执行失败。");
+    }
+    return outputPath;
   }
 
   async collectHostMonitor(tabId: string): Promise<HostMonitorSnapshot> {

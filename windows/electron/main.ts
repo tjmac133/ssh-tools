@@ -159,6 +159,9 @@ function registerIPC(): void {
   ipcMain.handle("fs:download", (_evt, payload: { tabId: string; remotePath: string; localPath: string }) =>
     sessionManager.downloadFile(payload.tabId, payload.remotePath, payload.localPath)
   );
+  ipcMain.handle("fs:downloadDir", (_evt, payload: { tabId: string; remoteDir: string; localParentDir: string }) =>
+    sessionManager.downloadDirectory(payload.tabId, payload.remoteDir, payload.localParentDir)
+  );
   ipcMain.handle("fs:mkdir", (_evt, payload: { tabId: string; parentDir: string; name: string }) =>
     sessionManager.createDirectory(payload.tabId, payload.parentDir, payload.name)
   );
@@ -173,6 +176,19 @@ function registerIPC(): void {
   );
   ipcMain.handle("fs:chmod", (_evt, payload: { tabId: string; path: string; octal: string }) =>
     sessionManager.chmodEntry(payload.tabId, payload.path, payload.octal)
+  );
+  ipcMain.handle(
+    "fs:archive",
+    (
+      _evt,
+      payload: {
+        tabId: string;
+        paths: string[];
+        outputDir: string;
+        archiveName: string;
+        format: "tar.gz" | "zip";
+      }
+    ) => sessionManager.createArchive(payload.tabId, payload.paths, payload.outputDir, payload.archiveName, payload.format)
   );
   ipcMain.handle("monitor:collect", (_evt, tabId: string) =>
     sessionManager.collectHostMonitor(tabId)
@@ -194,6 +210,14 @@ function registerIPC(): void {
       defaultPath: options?.defaultName
     });
     return res.canceled ? null : res.filePath ?? null;
+  });
+
+  ipcMain.handle("dialog:pickDirectory", async (_evt, options?: { title?: string }) => {
+    const res = await dialog.showOpenDialog(mainWindow!, {
+      title: options?.title || "选择保存目录",
+      properties: ["openDirectory", "createDirectory"]
+    });
+    return res.canceled ? null : res.filePaths[0] ?? null;
   });
 
   ipcMain.handle("shell:openExternal", async (_evt, rawURL: string) => {
