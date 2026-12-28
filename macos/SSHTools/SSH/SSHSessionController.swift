@@ -63,6 +63,8 @@ final class SSHSessionController: ObservableObject, Identifiable {
     @Published var hostMonitorError: String?
     @Published var isCollectingHostMonitor = false
     @Published var commandWarning: String?
+    @Published var inlineCommandHint: CommandUsageHint?
+    @Published var inlineArgumentSuggestions: [CommandArgSuggestion] = []
     @Published var inlineCommandSuggestions: [CommandSnippet] = []
 
     var onSessionUpdated: ((SSHSession) -> Void)?
@@ -72,6 +74,7 @@ final class SSHSessionController: ObservableObject, Identifiable {
     private var localProcess: LocalTerminalProcess?
     private let outputHighlighter = TerminalOutputHighlighter()
     private var inputLineBuffer = ""
+    private var commandHistory: [String] = []
     private var stdinWriter: TTYStdinWriter?
     private var stdinContinuation: AsyncStream<ByteBuffer>.Continuation?
     private var stdinTask: Task<Void, Never>?
@@ -311,8 +314,11 @@ final class SSHSessionController: ObservableObject, Identifiable {
         }
         for byte in data {
             switch byte {
-            case 0x0D, 0x0A, 0x03, 0x15, 0x04: // Enter, Ctrl+C, Ctrl+U, Ctrl+D
-                clearCommandTracking()
+            case 0x0D, 0x0A: // Enter
+                clearCommandTracking(recordHistory: true)
+                return
+            case 0x03, 0x15, 0x04: // Ctrl+C, Ctrl+U, Ctrl+D
+                clearCommandTracking(recordHistory: false)
                 return
             case 0x7F, 0x08: // Backspace / Delete
                 if !inputLineBuffer.isEmpty {
@@ -327,6 +333,30 @@ final class SSHSessionController: ObservableObject, Identifiable {
         refreshCommandAdvisories()
     }
 
+    /// 将点击的参数 / 子命令胶囊原地增量补全到控制台末尾（不清空前面已输入内容，不自动回车）。
+    func applyArgumentSuggestion(_ arg: CommandArgSuggestion) {
+        let insertion = arg.appendSpace ? "\(arg.token) " : arg.token
+        let hasTrailingSpace = inputLineBuffer.last?.isWhitespace == true
+
+        if hasTrailingSpace || inputLineBuffer.isEmpty {
+            inputLineBuffer.append(insertion)
+            sendRawTerminalBytes(Array(insertion.utf8)[...])
+        } else {
+            let lastToken = inputLineBuffer.split(separator: " ", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+            if arg.token.lowercased().hasPrefix(lastToken.lowercased()) {
+                let suffix = String(insertion.dropFirst(lastToken.count))
+                inputLineBuffer.append(suffix)
+                sendRawTerminalBytes(Array(suffix.utf8)[...])
+            } else {
+                let backspaces = Array(repeating: UInt8(0x7F), count: lastToken.count)
+                inputLineBuffer.removeLast(lastToken.count)
+                inputLineBuffer.append(insertion)
+                sendRawTerminalBytes((backspaces + Array(insertion.utf8))[...])
+            }
+        }
+        refreshCommandAdvisories()
+    }
+
     private func refreshCommandAdvisories() {
         let prefs = TerminalPreferences.shared
         if prefs.dangerousCommandWarningEnabled {
@@ -334,15 +364,30 @@ final class SSHSessionController: ObservableObject, Identifiable {
         } else {
             commandWarning = nil
         }
+        inlineCommandHint = CommandSafetyAdvisor.usageHint(for: inputLineBuffer)
+        inlineArgumentSuggestions = CommandSafetyAdvisor.argumentSuggestions(for: inputLineBuffer)
         inlineCommandSuggestions = CommandSafetyAdvisor.suggestions(
             for: inputLineBuffer,
-            snippets: prefs.allSnippets
+            snippets: prefs.allSnippets,
+            history: commandHistory
         )
     }
 
-    private func clearCommandTracking() {
+    private func clearCommandTracking(recordHistory: Bool = false) {
+        if recordHistory {
+            let executed = inputLineBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+            if executed.count >= 2 {
+                commandHistory.removeAll { $0 == executed }
+                commandHistory.append(executed)
+                if commandHistory.count > 50 {
+                    commandHistory.removeFirst(commandHistory.count - 50)
+                }
+            }
+        }
         inputLineBuffer = ""
         commandWarning = nil
+        inlineCommandHint = nil
+        inlineArgumentSuggestions = []
         inlineCommandSuggestions = []
     }
 

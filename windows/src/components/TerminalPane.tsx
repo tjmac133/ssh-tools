@@ -8,7 +8,11 @@ import {
   TerminalPreferencesSnapshot
 } from "../../shared/types";
 import {
+  CommandArgSuggestion,
+  CommandUsageHint,
   detectDangerWarning,
+  matchArgumentSuggestions,
+  matchCommandUsageHint,
   matchInlineSuggestions,
   OutputHighlighter
 } from "../utils/terminalHelpers";
@@ -37,10 +41,13 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const fitRef = useRef<FitAddon | null>(null);
   const highlighterRef = useRef(new OutputHighlighter());
   const inputBufferRef = useRef("");
+  const historyRef = useRef<string[]>([]);
   const prefsRef = useRef(preferences);
   const snippetsRef = useRef(allSnippets);
 
   const [warning, setWarning] = React.useState<string | null>(null);
+  const [usageHint, setUsageHint] = React.useState<CommandUsageHint | null>(null);
+  const [argSuggestions, setArgSuggestions] = React.useState<CommandArgSuggestion[]>([]);
   const [suggestions, setSuggestions] = React.useState<CommandSnippet[]>([]);
   const [contextMenu, setContextMenu] = React.useState<{ x: number; y: number; hasSelection: boolean } | null>(null);
 
@@ -50,7 +57,9 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const refreshAdvisories = () => {
     const buf = inputBufferRef.current;
     setWarning(prefsRef.current.dangerousCommandWarningEnabled ? detectDangerWarning(buf) : null);
-    setSuggestions(matchInlineSuggestions(buf, snippetsRef.current));
+    setUsageHint(matchCommandUsageHint(buf));
+    setArgSuggestions(matchArgumentSuggestions(buf));
+    setSuggestions(matchInlineSuggestions(buf, snippetsRef.current, historyRef.current));
   };
 
   useEffect(() => {
@@ -137,7 +146,13 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       if (!data.startsWith("\x1b")) {
         for (const ch of data) {
           const code = ch.charCodeAt(0);
-          if (code === 13 || code === 10 || code === 3 || code === 21 || code === 4) {
+          if (code === 13 || code === 10) {
+            const executed = inputBufferRef.current.trim();
+            if (executed.length >= 2) {
+              historyRef.current = [...historyRef.current.filter((h) => h !== executed), executed].slice(-50);
+            }
+            inputBufferRef.current = "";
+          } else if (code === 3 || code === 21 || code === 4) {
             inputBufferRef.current = "";
           } else if (code === 127 || code === 8) {
             inputBufferRef.current = inputBufferRef.current.slice(0, -1);
@@ -271,6 +286,31 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     });
   };
 
+  const applyArgumentSuggestion = (arg: CommandArgSuggestion) => {
+    const insertion = arg.appendSpace ? `${arg.token} ` : arg.token;
+    const buf = inputBufferRef.current;
+    const hasTrailingSpace = /\s$/.test(buf);
+
+    if (hasTrailingSpace || buf.length === 0) {
+      inputBufferRef.current = buf + insertion;
+      window.sshTools.writeTerminal(tabId, insertion);
+    } else {
+      const parts = buf.split(" ");
+      const lastToken = parts[parts.length - 1] || "";
+      if (arg.token.toLowerCase().startsWith(lastToken.toLowerCase())) {
+        const suffix = insertion.slice(lastToken.length);
+        inputBufferRef.current = buf + suffix;
+        window.sshTools.writeTerminal(tabId, suffix);
+      } else {
+        const backspaces = "\x7f".repeat(lastToken.length);
+        inputBufferRef.current = buf.slice(0, buf.length - lastToken.length) + insertion;
+        window.sshTools.writeTerminal(tabId, backspaces + insertion);
+      }
+    }
+    refreshAdvisories();
+    termRef.current?.focus();
+  };
+
   const handleCopySelection = () => {
     const term = termRef.current;
     if (term?.hasSelection()) {
@@ -327,6 +367,90 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         </div>
       )}
 
+      {usageHint && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            padding: "5px 10px",
+            background: "rgba(250, 204, 21, 0.08)",
+            borderBottom: "1px solid var(--border)",
+            fontSize: 11,
+            overflow: "hidden"
+          }}
+        >
+          <span style={{ color: "#facc15", flexShrink: 0 }}>💡</span>
+          <span
+            className="mono"
+            style={{
+              padding: "1px 6px",
+              borderRadius: 4,
+              background: "rgba(59, 130, 246, 0.18)",
+              fontWeight: 600,
+              flexShrink: 0
+            }}
+          >
+            {usageHint.command}
+          </span>
+          <span
+            className="mono"
+            style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            title={usageHint.syntax}
+          >
+            {usageHint.syntax}
+          </span>
+          <span style={{ color: "var(--border)", flexShrink: 0 }}>|</span>
+          <span
+            style={{
+              color: "var(--text-secondary)",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap"
+            }}
+            title={usageHint.flagsSummary}
+          >
+            {usageHint.flagsSummary}
+          </span>
+        </div>
+      )}
+
+      {argSuggestions.length > 0 && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            padding: "5px 10px",
+            background: "rgba(34, 197, 94, 0.06)",
+            borderBottom: "1px solid var(--border)",
+            overflowX: "auto"
+          }}
+        >
+          <span style={{ fontSize: 11, color: "var(--text-secondary)", flexShrink: 0 }}>参数补全：</span>
+          {argSuggestions.map((a) => (
+            <button
+              key={a.id}
+              className="ghost"
+              style={{
+                background: "rgba(34, 197, 94, 0.14)",
+                borderRadius: 999,
+                padding: "2px 9px",
+                fontSize: 11,
+                flexShrink: 0
+              }}
+              onClick={() => applyArgumentSuggestion(a)}
+              title={`点击原地补全参数：${a.token}（${a.description}）`}
+            >
+              <span className="mono" style={{ color: "var(--accent)", fontWeight: 600 }}>
+                {a.token}
+              </span>
+              <span style={{ color: "var(--text-secondary)" }}>{a.description}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {suggestions.length > 0 && (
         <div
           style={{
@@ -339,7 +463,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
             overflowX: "auto"
           }}
         >
-          <span style={{ fontSize: 11, color: "var(--text-secondary)", flexShrink: 0 }}>命令提醒：</span>
+          <span style={{ fontSize: 11, color: "var(--text-secondary)", flexShrink: 0 }}>写法推荐：</span>
           {suggestions.map((s) => (
             <button
               key={s.id}
@@ -352,7 +476,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
                 flexShrink: 0
               }}
               onClick={() => applySuggestion(s)}
-              title={`点击补全：${s.command}`}
+              title={`点击写入控制台（不自动回车）：${s.command}`}
             >
               <span>{s.title}</span>
               <span className="mono" style={{ color: "var(--text-secondary)" }}>

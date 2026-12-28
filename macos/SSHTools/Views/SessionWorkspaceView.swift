@@ -246,10 +246,76 @@ struct SessionWorkspaceView: View {
         .background(Color.red.opacity(0.88))
     }
 
+    private func inlineUsageHintBar(_ hint: CommandUsageHint) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "lightbulb.fill")
+                .font(.caption)
+                .foregroundStyle(.yellow)
+            Text(hint.command)
+                .font(.system(.caption, design: .monospaced))
+                .fontWeight(.semibold)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.accentColor.opacity(0.16))
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+            Text(hint.syntax)
+                .font(.system(.caption, design: .monospaced))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(hint.syntax)
+            Divider()
+                .frame(height: 12)
+            Text(hint.flagsSummary)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(hint.flagsSummary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background(Color.yellow.opacity(0.08))
+    }
+
+    private var inlineArgumentSuggestionsBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Text("参数补全：")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                ForEach(controller.inlineArgumentSuggestions) { arg in
+                    Button {
+                        controller.applyArgumentSuggestion(arg)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(arg.token)
+                                .font(.system(.caption, design: .monospaced))
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Color.accentColor)
+                            Text(arg.description)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.green.opacity(0.12))
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("点击原地补全参数：\(arg.token)（\(arg.description)）")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+        }
+        .background(Color.green.opacity(0.05))
+    }
+
     private var inlineSuggestionsBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                Text("命令提醒：")
+                Text("写法推荐：")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 ForEach(controller.inlineCommandSuggestions) { snippet in
@@ -270,7 +336,7 @@ struct SessionWorkspaceView: View {
                         .clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .help("点击补全：\(snippet.command)")
+                    .help("点击写入控制台（不自动回车）：\(snippet.command)")
                 }
             }
             .padding(.horizontal, 12)
@@ -283,6 +349,14 @@ struct SessionWorkspaceView: View {
         VStack(spacing: 0) {
             if let warning = controller.commandWarning {
                 commandWarningBanner(warning)
+            }
+            if let hint = controller.inlineCommandHint {
+                inlineUsageHintBar(hint)
+                Divider()
+            }
+            if !controller.inlineArgumentSuggestions.isEmpty {
+                inlineArgumentSuggestionsBar
+                Divider()
             }
             if !controller.inlineCommandSuggestions.isEmpty {
                 inlineSuggestionsBar
