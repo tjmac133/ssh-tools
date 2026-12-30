@@ -233,6 +233,9 @@ private struct HostRowView: View {
             if activeCount > 0 {
                 Button("切换到控制台会话") { model.selectHost(session) }
             }
+            Divider()
+            Button("重命名连接…") { model.beginRenameSession(session) }
+            Button("复制连接") { model.duplicateSession(session) }
             Button("编辑主机") { model.edit(session) }
             Menu("移动到分组") {
                 Button("未分组") { model.library.moveSession(id: session.id, to: nil) }

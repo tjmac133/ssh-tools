@@ -41,6 +41,7 @@ struct CloudSyncConfig: Codable, Equatable, Sendable {
     var baiduAppKey: String = ""
     var baiduRemoteDirectory: String = "/apps/SSHTools"
     var baiduAccountName: String?
+    var baiduTokenExpiresAt: Date?
     var webDAVBaseURL: String = ""
     var webDAVUsername: String = ""
     var webDAVRemoteDirectory: String = "/SSHTools"

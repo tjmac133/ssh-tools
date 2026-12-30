@@ -141,6 +141,7 @@ export interface CloudSyncConfig {
   baiduAppKey: string;
   baiduRemoteDirectory: string;
   baiduAccountName?: string | null;
+  baiduTokenExpiresAt?: string | null;
   webDAVBaseURL: string;
   webDAVUsername: string;
   webDAVRemoteDirectory: string;

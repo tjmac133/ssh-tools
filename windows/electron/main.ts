@@ -98,6 +98,14 @@ function registerIPC(): void {
     return true;
   });
 
+  ipcMain.handle("secrets:copySession", (_evt, payload: { sourceID: string; targetID: string }) => {
+    const pwd = secrets.loadSessionSecret(payload.sourceID, "password");
+    if (pwd) secrets.saveSessionSecret(payload.targetID, "password", pwd);
+    const pass = secrets.loadSessionSecret(payload.sourceID, "passphrase");
+    if (pass) secrets.saveSessionSecret(payload.targetID, "passphrase", pass);
+    return true;
+  });
+
   ipcMain.handle("preferences:save", (_evt, prefs: TerminalPreferencesSnapshot) => {
     storage.savePreferences(prefs);
     if (storage.loadCloudSyncConfig().includeTerminalPreferences) {
@@ -280,6 +288,10 @@ function registerIPC(): void {
     const accountName = await cloudSync.bindBaiduWithToken(token);
     return { accountName, status: cloudSync.getStatus() };
   });
+  ipcMain.handle("cloud:refreshBaiduToken", async () => {
+    const message = await cloudSync.refreshBaiduTokenIfNeeded(true);
+    return { message, status: cloudSync.getStatus() };
+  });
   ipcMain.handle("cloud:unbindBaidu", () => {
     cloudSync.unbindBaidu();
     return cloudSync.getStatus();
@@ -336,6 +348,9 @@ app.whenReady().then(() => {
 
   registerIPC();
   createWindow();
+  cloudSync.startTokenKeepAliveLoop(() => {
+    sendToRenderer("cloud:statusChanged", cloudSync.getStatus());
+  });
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

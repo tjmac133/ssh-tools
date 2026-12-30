@@ -10,14 +10,130 @@ final class CloudSyncService: ObservableObject {
     @Published var statusMessage: String?
     @Published var isStatusError = false
     @Published var lastAutoBackupError: String?
+    @Published var baiduAuthExpiredReason: String?
 
     private let configURL: URL
     private var autoBackupTask: Task<Void, Never>?
+    private var tokenKeepAliveTask: Task<Void, Never>?
     private var isApplyingRestore = false
 
     init(configURL: URL = AppDirectories.cloudSyncConfigURL) {
         self.configURL = configURL
         self.config = Self.loadConfig(from: configURL)
+        startBaiduTokenKeepAliveLoop()
+    }
+
+    deinit {
+        tokenKeepAliveTask?.cancel()
+        autoBackupTask?.cancel()
+    }
+
+    var hasBaiduRefreshToken: Bool {
+        guard let saved = KeychainStore.loadCloudSecret(kind: .baiduRefreshToken), !saved.isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    var baiduTokenExpirySummary: String? {
+        guard isBaiduBound else { return nil }
+        if let err = baiduAuthExpiredReason, !err.isEmpty {
+            return err
+        }
+        if !hasBaiduRefreshToken {
+            return "当前为手动 Access Token（无自动续期，建议改用 OAuth 授权以支持长期自动续期）"
+        }
+        if let expiresAt = config.baiduTokenExpiresAt {
+            let days = Int(ceil(expiresAt.timeIntervalSinceNow / 86_400))
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyy-MM-dd"
+            let dateStr = formatter.string(from: expiresAt)
+            if days <= 0 {
+                return "Token 已到期，正在等待自动续期"
+            }
+            return "Token 有效期至 \(dateStr)（剩余约 \(days) 天，临近 7 天自动静默续期）"
+        }
+        return "已启用 OAuth 自动续期（启动及每 12 小时自动检查）"
+    }
+
+    private func startBaiduTokenKeepAliveLoop() {
+        tokenKeepAliveTask?.cancel()
+        tokenKeepAliveTask = Task { [weak self] in
+            // 启动后延迟 2 秒首次检查，之后每 12 小时静默检查并提前 7 天续期
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.refreshBaiduTokenIfNeeded(force: false)
+                try? await Task.sleep(nanoseconds: 12 * 3_600 * 1_000_000_000)
+            }
+        }
+    }
+
+    /// 检查百度网盘 Token 是否临近过期（默认提前 7 天）或强制刷新；失败时触发侧边栏红点告警。
+    func refreshBaiduTokenIfNeeded(force: Bool = false) async {
+        guard config.provider == .baiduNetdisk, isBaiduBound else { return }
+
+        let now = Date()
+        let needsRefresh: Bool = {
+            if force { return true }
+            guard let expiresAt = config.baiduTokenExpiresAt else { return true }
+            return now.addingTimeInterval(7 * 86_400) >= expiresAt
+        }()
+        guard needsRefresh else { return }
+
+        if hasBaiduRefreshToken,
+           let refresh = KeychainStore.loadCloudSecret(kind: .baiduRefreshToken),
+           let secretKey = KeychainStore.loadCloudSecret(kind: .baiduSecretKey),
+           !refresh.isEmpty,
+           !secretKey.isEmpty,
+           !config.baiduAppKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if force { isBusy = true }
+            defer { if force { isBusy = false } }
+            do {
+                let refreshed = try await BaiduNetdiskClient.refreshToken(
+                    refreshToken: refresh,
+                    appKey: config.baiduAppKey,
+                    secretKey: secretKey
+                )
+                try KeychainStore.saveCloudSecret(refreshed.accessToken, kind: .baiduAccessToken)
+                if let newRefresh = refreshed.refreshToken, !newRefresh.isEmpty {
+                    try KeychainStore.saveCloudSecret(newRefresh, kind: .baiduRefreshToken)
+                }
+                let ttl = TimeInterval(refreshed.expiresIn ?? 2_592_000)
+                config.baiduTokenExpiresAt = Date().addingTimeInterval(ttl)
+                saveConfig()
+                baiduAuthExpiredReason = nil
+                if force {
+                    setInfo("百度网盘 Token 续期成功，已延长有效期。")
+                }
+            } catch {
+                baiduAuthExpiredReason = "百度网盘自动续期失败，请重新授权：\(error.localizedDescription)"
+                if force {
+                    setError(baiduAuthExpiredReason ?? "续期失败")
+                }
+            }
+            return
+        }
+
+        // 手动 Access Token 无 refresh_token，仅做有效性探活
+        if let token = KeychainStore.loadCloudSecret(kind: .baiduAccessToken), !token.isEmpty {
+            if force { isBusy = true }
+            defer { if force { isBusy = false } }
+            do {
+                let user = try await BaiduNetdiskClient.fetchUserInfo(accessToken: token)
+                config.baiduAccountName = user.accountName
+                saveConfig()
+                baiduAuthExpiredReason = nil
+                if force {
+                    setInfo("Access Token 验证有效（账号：\(user.accountName)）。")
+                }
+            } catch {
+                baiduAuthExpiredReason = "百度网盘 Access Token 已失效，请重新获取或改用 OAuth 授权"
+                if force {
+                    setError(baiduAuthExpiredReason ?? "Token 已失效")
+                }
+            }
+        }
     }
 
     var hasSavedMasterPassword: Bool {
@@ -145,6 +261,9 @@ final class CloudSyncService: ObservableObject {
         if !isCurrentProviderReady {
             return "尚未绑定网盘账号，点击完成云端备份配置"
         }
+        if config.provider == .baiduNetdisk, let authErr = baiduAuthExpiredReason, !authErr.isEmpty {
+            return authErr
+        }
         if config.autoBackupEnabled && !hasSavedMasterPassword {
             return "尚未保存本地加密主密码，配置完成后可自动备份到云端"
         }
@@ -262,6 +381,8 @@ final class CloudSyncService: ObservableObject {
                 try KeychainStore.saveCloudSecret(refresh, kind: .baiduRefreshToken)
             }
             config.baiduAccountName = user.accountName
+            config.baiduTokenExpiresAt = Date().addingTimeInterval(TimeInterval(tokens.expiresIn ?? 2_592_000))
+            baiduAuthExpiredReason = nil
             saveConfig()
             setInfo("已绑定百度网盘账号：\(user.accountName)")
         } catch {
@@ -282,6 +403,8 @@ final class CloudSyncService: ObservableObject {
             try KeychainStore.saveCloudSecret(trimmed, kind: .baiduAccessToken)
             KeychainStore.deleteCloudSecret(kind: .baiduRefreshToken)
             config.baiduAccountName = user.accountName
+            config.baiduTokenExpiresAt = Date().addingTimeInterval(2_592_000)
+            baiduAuthExpiredReason = nil
             saveConfig()
             setInfo("已验证并绑定百度网盘账号：\(user.accountName)")
         } catch {
@@ -294,6 +417,8 @@ final class CloudSyncService: ObservableObject {
         KeychainStore.deleteCloudSecret(kind: .baiduRefreshToken)
         KeychainStore.deleteCloudSecret(kind: .baiduSecretKey)
         config.baiduAccountName = nil
+        config.baiduTokenExpiresAt = nil
+        baiduAuthExpiredReason = nil
         saveConfig()
         setInfo("已解除百度网盘账号绑定，并清理本地 Keychain 中的授权凭据。")
     }
@@ -769,16 +894,24 @@ final class CloudSyncService: ObservableObject {
                   !config.baiduAppKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw error
             }
-            let refreshed = try await BaiduNetdiskClient.refreshToken(
-                refreshToken: refresh,
-                appKey: config.baiduAppKey,
-                secretKey: secretKey
-            )
-            try KeychainStore.saveCloudSecret(refreshed.accessToken, kind: .baiduAccessToken)
-            if let newRefresh = refreshed.refreshToken, !newRefresh.isEmpty {
-                try KeychainStore.saveCloudSecret(newRefresh, kind: .baiduRefreshToken)
+            do {
+                let refreshed = try await BaiduNetdiskClient.refreshToken(
+                    refreshToken: refresh,
+                    appKey: config.baiduAppKey,
+                    secretKey: secretKey
+                )
+                try KeychainStore.saveCloudSecret(refreshed.accessToken, kind: .baiduAccessToken)
+                if let newRefresh = refreshed.refreshToken, !newRefresh.isEmpty {
+                    try KeychainStore.saveCloudSecret(newRefresh, kind: .baiduRefreshToken)
+                }
+                config.baiduTokenExpiresAt = Date().addingTimeInterval(TimeInterval(refreshed.expiresIn ?? 2_592_000))
+                saveConfig()
+                baiduAuthExpiredReason = nil
+                return try await operation(refreshed.accessToken)
+            } catch let refreshError {
+                baiduAuthExpiredReason = "百度网盘自动续期失败，请重新授权：\(refreshError.localizedDescription)"
+                throw refreshError
             }
-            return try await operation(refreshed.accessToken)
         }
     }
 

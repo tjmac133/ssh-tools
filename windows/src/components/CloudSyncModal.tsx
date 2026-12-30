@@ -91,27 +91,57 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
 
           {config.provider === "baiduNetdisk" ? (
             <>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12, gap: 8 }}>
                 <span>
-                  <span className={`dot ${cloudStatus.isBaiduBound ? "green" : "gray"}`} style={{ marginRight: 6 }} />
+                  <span
+                    className={`dot ${cloudStatus.baiduAuthExpiredReason ? "red" : cloudStatus.isBaiduBound ? "green" : "gray"}`}
+                    style={{ marginRight: 6 }}
+                  />
                   {cloudStatus.isBaiduBound ? `已绑定：${config.baiduAccountName || "百度网盘账号"}` : "未绑定百度网盘账号"}
                 </span>
                 {cloudStatus.isBaiduBound && (
-                  <button
-                    className="danger"
-                    onClick={() =>
-                      runAction(async () => {
-                        const s = await window.sshTools.cloudUnbindBaidu();
-                        onStatusChange(s);
-                        setConfig(s.config);
-                        setMsg("已解除百度网盘绑定。");
-                      })
-                    }
-                  >
-                    解除绑定
-                  </button>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        runAction(async () => {
+                          const res = await window.sshTools.cloudRefreshBaiduToken();
+                          onStatusChange(res.status);
+                          setConfig(res.status.config);
+                          setMsg(res.message);
+                        })
+                      }
+                    >
+                      {cloudStatus.hasBaiduRefreshToken ? "立即续期" : "验证 Token"}
+                    </button>
+                    <button
+                      className="danger"
+                      disabled={busy}
+                      onClick={() =>
+                        runAction(async () => {
+                          const s = await window.sshTools.cloudUnbindBaidu();
+                          onStatusChange(s);
+                          setConfig(s.config);
+                          setMsg("已解除百度网盘绑定。");
+                        })
+                      }
+                    >
+                      解除绑定
+                    </button>
+                  </div>
                 )}
               </div>
+              {cloudStatus.isBaiduBound && (
+                <div style={{ fontSize: 11, color: cloudStatus.baiduAuthExpiredReason ? "#f87171" : "var(--text-secondary)" }}>
+                  {cloudStatus.baiduAuthExpiredReason
+                    ? cloudStatus.baiduAuthExpiredReason
+                    : !cloudStatus.hasBaiduRefreshToken
+                    ? "当前为手动 Access Token（无自动续期，建议改用 OAuth 授权以支持长期自动续期）"
+                    : config.baiduTokenExpiresAt
+                    ? `Token 有效期至 ${config.baiduTokenExpiresAt.slice(0, 10)}（临近 7 天及每次启动将自动静默续期）`
+                    : "已启用 OAuth 自动续期（启动及每 12 小时自动检查）"}
+                </div>
+              )}
 
               <div className="form-row">
                 <span className="form-label">授权方式</span>

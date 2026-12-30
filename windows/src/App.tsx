@@ -51,10 +51,12 @@ export const App: React.FC = () => {
   const [cloudStatus, setCloudStatus] = useState<CloudStatusPayload>({
     config: DEFAULT_CLOUD_SYNC_CONFIG,
     isBaiduBound: false,
+    hasBaiduRefreshToken: false,
     isWebDAVBound: false,
     hasSavedMasterPassword: false,
     hasRecoveryKey: false,
-    lastAutoBackupError: null
+    lastAutoBackupError: null,
+    baiduAuthExpiredReason: null
   });
   const [defaultUser, setDefaultUser] = useState("root");
   const [lastLibModifiedAt, setLastLibModifiedAt] = useState<number | null>(null);
@@ -134,6 +136,9 @@ export const App: React.FC = () => {
     const cfg = cloudStatus.config;
     const providerReady = cfg.provider === "baiduNetdisk" ? cloudStatus.isBaiduBound : Boolean(cfg.webDAVBaseURL.trim());
     if (!providerReady) return "尚未绑定网盘账号，点击完成云端备份配置";
+    if (cfg.provider === "baiduNetdisk" && cloudStatus.baiduAuthExpiredReason) {
+      return cloudStatus.baiduAuthExpiredReason;
+    }
     if (cfg.autoBackupEnabled && !cloudStatus.hasSavedMasterPassword) {
       return "尚未保存本地加密主密码，配置完成后可自动备份到云端";
     }
@@ -390,6 +395,51 @@ export const App: React.FC = () => {
             }
           })
         }
+        onRenameHost={(host) => {
+          const nextName = window.prompt("重命名连接：", host.name);
+          if (!nextName?.trim() || nextName.trim() === host.name) return;
+          const updated: SSHSession = {
+            ...host,
+            name: nextName.trim(),
+            updatedAt: new Date().toISOString()
+          };
+          persistLibrary({
+            ...library,
+            sessions: library.sessions.map((s) => (s.id === host.id ? updated : s))
+          });
+          setTabs((prev) => {
+            const matchingIds = prev.filter((t) => !t.isLocal && t.host?.id === updated.id).map((t) => t.id);
+            return prev.map((t) => {
+              const idx = matchingIds.indexOf(t.id);
+              if (idx < 0) return t;
+              return {
+                ...t,
+                host: updated,
+                title: matchingIds.length > 1 ? `${updated.name} #${idx + 1}` : updated.name
+              };
+            });
+          });
+        }}
+        onDuplicateHost={async (host) => {
+          const existing = new Set(library.sessions.map((s) => s.name));
+          let copyName = `${host.name} 副本`;
+          let idx = 2;
+          while (existing.has(copyName)) {
+            copyName = `${host.name} 副本 ${idx}`;
+            idx += 1;
+          }
+          const copy: SSHSession = {
+            ...host,
+            id: crypto.randomUUID(),
+            name: copyName,
+            updatedAt: new Date().toISOString()
+          };
+          if (host.rememberPassword || host.rememberPassphrase) {
+            await window.sshTools.copySessionSecrets(host.id, copy.id);
+          }
+          persistLibrary({ ...library, sessions: [...library.sessions, copy] });
+          setSelectedHostID(copy.id);
+        }}
         onEditHost={(host) => setEditorState({ isCreating: false, session: host })}
         onDeleteHost={(host) => {
           tabs.filter((t) => !t.isLocal && t.host?.id === host.id).forEach((t) => closeTab(t.id));
@@ -435,6 +485,13 @@ export const App: React.FC = () => {
               key={tab.id}
               className={`tab-item ${tab.id === selectedTabID ? "active" : ""}`}
               onClick={() => setSelectedTabID(tab.id)}
+              onDoubleClick={() => {
+                const next = window.prompt("重命名会话标签：", tab.title);
+                if (next?.trim()) {
+                  updateTab(tab.id, (t) => ({ ...t, title: next.trim() }));
+                }
+              }}
+              title="双击可重命名会话标签"
             >
               {tab.isLocal ? <TerminalIcon size={12} /> : <Network size={12} />}
               <span>{tab.title}</span>

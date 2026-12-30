@@ -3,13 +3,15 @@ import {
   ChevronDown,
   ChevronRight,
   Cloud,
+  Copy,
   Edit3,
   Folder,
   FolderOpen,
   FolderPlus,
   Plus,
   Terminal,
-  Trash2
+  Trash2,
+  Type
 } from "lucide-react";
 import { SessionGroup, SessionLibrarySnapshot, SSHSession } from "../../shared/types";
 
@@ -26,6 +28,8 @@ interface SidebarProps {
   onOpenLocalTerminal: () => void;
   onOpenNewSession: (host: SSHSession) => void;
   onAddHost: (groupID?: string | null) => void;
+  onRenameHost: (host: SSHSession) => void;
+  onDuplicateHost: (host: SSHSession) => void;
   onEditHost: (host: SSHSession) => void;
   onDeleteHost: (host: SSHSession) => void;
   onCreateGroup: (parentID: string | null) => void;
@@ -47,6 +51,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenLocalTerminal,
   onOpenNewSession,
   onAddHost,
+  onRenameHost,
+  onDuplicateHost,
   onEditHost,
   onDeleteHost,
   onCreateGroup,
@@ -123,9 +129,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
             style={{ padding: 2 }}
             onClick={(e) => {
               e.stopPropagation();
+              onRenameHost(host);
+            }}
+            title="重命名连接"
+          >
+            <Type size={12} />
+          </button>
+          <button
+            className="ghost"
+            style={{ padding: 2 }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDuplicateHost(host);
+            }}
+            title="复制连接"
+          >
+            <Copy size={12} />
+          </button>
+          <button
+            className="ghost"
+            style={{ padding: 2 }}
+            onClick={(e) => {
+              e.stopPropagation();
               onEditHost(host);
             }}
-            title="编辑主机"
+            title="编辑主机配置"
           >
             <Edit3 size={12} />
           </button>

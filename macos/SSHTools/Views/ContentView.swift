@@ -46,6 +46,12 @@ struct ContentView: View {
         .sheet(isPresented: $model.showGroupSheet) {
             groupSheet
         }
+        .sheet(item: $model.renamingSession) { _ in
+            renameSessionSheet
+        }
+        .sheet(item: $model.renamingTab) { _ in
+            renameTabSheet
+        }
         .sheet(isPresented: $model.showCloudSyncSheet) {
             CloudSyncView(sync: model.cloudSync) {
                 model.showCloudSyncSheet = false
@@ -91,6 +97,9 @@ struct ContentView: View {
                     .background(model.selectedTabID == tab.id ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.08))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .contextMenu {
+                        Button("重命名标签…") {
+                            model.beginRenameTab(tab)
+                        }
                         Button(tab.isLocal ? "新开本地终端" : "同主机新建会话") {
                             model.duplicateTab(tab)
                         }
@@ -165,6 +174,46 @@ struct ContentView: View {
                     model.showGroupSheet = false
                 }
                 .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 340)
+    }
+
+    private var renameSessionSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("重命名连接")
+                .font(.title3)
+            TextField("连接名称", text: $model.sessionNameDraft)
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                Spacer()
+                Button("取消") { model.renamingSession = nil }
+                Button("保存") {
+                    model.commitRenameSession()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.sessionNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(width: 340)
+    }
+
+    private var renameTabSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("重命名会话标签")
+                .font(.title3)
+            TextField("标签名称", text: $model.tabNameDraft)
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                Spacer()
+                Button("取消") { model.renamingTab = nil }
+                Button("保存") {
+                    model.commitRenameTab()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.tabNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(24)

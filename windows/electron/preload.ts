@@ -14,10 +14,12 @@ import {
 export interface CloudStatusPayload {
   config: CloudSyncConfig;
   isBaiduBound: boolean;
+  hasBaiduRefreshToken: boolean;
   isWebDAVBound: boolean;
   hasSavedMasterPassword: boolean;
   hasRecoveryKey: boolean;
   lastAutoBackupError: string | null;
+  baiduAuthExpiredReason: string | null;
 }
 
 const api = {
@@ -37,6 +39,8 @@ const api = {
     rememberPassphrase: boolean;
   }) => ipcRenderer.invoke("secrets:saveSession", payload),
   deleteSessionSecrets: (sessionID: string) => ipcRenderer.invoke("secrets:deleteSession", sessionID),
+  copySessionSecrets: (sourceID: string, targetID: string) =>
+    ipcRenderer.invoke("secrets:copySession", { sourceID, targetID }),
   savePreferences: (prefs: TerminalPreferencesSnapshot) => ipcRenderer.invoke("preferences:save", prefs),
 
   connectLocal: (payload: { tabId: string; cwd?: string; cols?: number; rows?: number }) =>
@@ -119,6 +123,8 @@ const api = {
     ipcRenderer.invoke("cloud:completeBaiduOAuth", payload) as Promise<{ accountName: string; status: CloudStatusPayload }>,
   cloudBindBaiduToken: (token: string) =>
     ipcRenderer.invoke("cloud:bindBaiduToken", token) as Promise<{ accountName: string; status: CloudStatusPayload }>,
+  cloudRefreshBaiduToken: () =>
+    ipcRenderer.invoke("cloud:refreshBaiduToken") as Promise<{ message: string; status: CloudStatusPayload }>,
   cloudUnbindBaidu: () => ipcRenderer.invoke("cloud:unbindBaidu") as Promise<CloudStatusPayload>,
   cloudSaveWebDAV: (payload: { baseURL: string; username: string; password: string; remoteDirectory: string }) =>
     ipcRenderer.invoke("cloud:saveWebDAV", payload) as Promise<CloudStatusPayload>,

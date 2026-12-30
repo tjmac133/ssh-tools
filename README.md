@@ -59,11 +59,11 @@
 
 ## 安装与下载
 
-前往 [GitHub Releases](https://github.com/tjmac133/ssh-tools/releases) 下载最新正式版本（当前最新：`v1.0.4`）：
+前往 [GitHub Releases](https://github.com/tjmac133/ssh-tools/releases) 下载最新正式版本（当前最新：`v1.0.5`）：
 
-- **macOS（Apple Silicon / macOS 15+）**：下载 `SSHTools-1.0.4-macOS-arm64.dmg`，打开后将 `SSHTools.app` 拖入 `Applications`。
+- **macOS（Apple Silicon / macOS 15+）**：下载 `SSHTools-1.0.5-macOS-arm64.dmg`，打开后将 `SSHTools.app` 拖入 `Applications`。
   > **提示**：由于安装包采用本地 ad-hoc 签名，首次打开如提示“无法验证开发者”，请打开「系统设置 → 隐私与安全性」点击「仍要打开」，或在终端执行 `xattr -dr com.apple.quarantine /Applications/SSHTools.app`。
-- **Windows（64 位）**：下载 `SSH Tools Setup 1.0.4.exe`（标准安装版）或 `SSH Tools 1.0.4.exe`（免安装绿色便携版）。
+- **Windows（64 位）**：下载 `SSH Tools Setup 1.0.5.exe`（标准安装版）或 `SSH Tools 1.0.5.exe`（免安装绿色便携版）。
 
 ### X11 图形界面转发前置准备（可选）
 如需在 SSH 会话中运行远端 Linux 图形界面应用并在本机显示：

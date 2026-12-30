@@ -116,12 +116,20 @@ struct CloudSyncView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Circle()
-                    .fill(sync.isBaiduBound ? Color.green : Color.secondary)
+                    .fill(
+                        sync.baiduAuthExpiredReason != nil
+                            ? Color.red
+                            : (sync.isBaiduBound ? Color.green : Color.secondary)
+                    )
                     .frame(width: 8, height: 8)
                 if sync.isBaiduBound {
                     Text("已绑定：\(sync.config.baiduAccountName ?? "百度网盘账号")")
                         .font(.callout)
                     Spacer()
+                    Button(sync.hasBaiduRefreshToken ? "立即续期" : "验证 Token") {
+                        Task { await sync.refreshBaiduTokenIfNeeded(force: true) }
+                    }
+                    .disabled(sync.isBusy)
                     Button("解除绑定", role: .destructive) {
                         sync.unbindBaidu()
                     }
@@ -131,6 +139,12 @@ struct CloudSyncView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
+            }
+
+            if let summary = sync.baiduTokenExpirySummary {
+                Text(summary)
+                    .font(.caption)
+                    .foregroundStyle(sync.baiduAuthExpiredReason != nil ? .red : .secondary)
             }
 
             Picker("授权方式", selection: $sync.config.baiduAuthMode) {

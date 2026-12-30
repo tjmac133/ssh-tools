@@ -31,7 +31,9 @@ function expandHome(rawPath: string): string {
 
 export class CloudSyncManager {
   private autoBackupTimer: NodeJS.Timeout | null = null;
+  private tokenKeepAliveTimer: NodeJS.Timeout | null = null;
   private lastAutoBackupError: string | null = null;
+  private baiduAuthExpiredReason: string | null = null;
   private isApplyingRestore = false;
 
   constructor(
@@ -39,23 +41,95 @@ export class CloudSyncManager {
     private readonly secrets: SecretStore
   ) {}
 
+  startTokenKeepAliveLoop(onStatusChanged: () => void): void {
+    if (this.tokenKeepAliveTimer) clearInterval(this.tokenKeepAliveTimer);
+    setTimeout(() => {
+      this.refreshBaiduTokenIfNeeded(false)
+        .then(() => onStatusChanged())
+        .catch(() => onStatusChanged());
+    }, 2000);
+    this.tokenKeepAliveTimer = setInterval(() => {
+      this.refreshBaiduTokenIfNeeded(false)
+        .then(() => onStatusChanged())
+        .catch(() => onStatusChanged());
+    }, 12 * 3600 * 1000);
+  }
+
   getStatus(): {
     config: CloudSyncConfig;
     isBaiduBound: boolean;
+    hasBaiduRefreshToken: boolean;
     isWebDAVBound: boolean;
     hasSavedMasterPassword: boolean;
     hasRecoveryKey: boolean;
     lastAutoBackupError: string | null;
+    baiduAuthExpiredReason: string | null;
   } {
     const config = this.storage.loadCloudSyncConfig();
     return {
       config,
       isBaiduBound: Boolean(this.secrets.loadCloudSecret("baiduAccessToken")),
+      hasBaiduRefreshToken: Boolean(this.secrets.loadCloudSecret("baiduRefreshToken")),
       isWebDAVBound: Boolean(config.webDAVBaseURL.trim() && this.secrets.loadCloudSecret("webDAVPassword")),
       hasSavedMasterPassword: Boolean(this.secrets.loadCloudSecret("backupMasterPassword")),
       hasRecoveryKey: Boolean(this.secrets.loadCloudSecret("backupRecoveryKey")),
-      lastAutoBackupError: this.lastAutoBackupError
+      lastAutoBackupError: this.lastAutoBackupError,
+      baiduAuthExpiredReason: this.baiduAuthExpiredReason
     };
+  }
+
+  async refreshBaiduTokenIfNeeded(force = false): Promise<string> {
+    const config = this.storage.loadCloudSyncConfig();
+    const accessToken = this.secrets.loadCloudSecret("baiduAccessToken");
+    if (config.provider !== "baiduNetdisk" || !accessToken) {
+      return "尚未绑定百度网盘账号。";
+    }
+
+    const expiresAtMs = config.baiduTokenExpiresAt ? Date.parse(config.baiduTokenExpiresAt) : NaN;
+    const withinSevenDays = Number.isNaN(expiresAtMs) || Date.now() + 7 * 86_400_000 >= expiresAtMs;
+    if (!force && !withinSevenDays) {
+      return "Token 仍在有效期内。";
+    }
+
+    const refresh = this.secrets.loadCloudSecret("baiduRefreshToken");
+    const secretKey = this.secrets.loadCloudSecret("baiduSecretKey");
+    if (refresh && secretKey && config.baiduAppKey.trim()) {
+      try {
+        const url = new URL("https://openapi.baidu.com/oauth/2.0/token");
+        url.searchParams.set("grant_type", "refresh_token");
+        url.searchParams.set("refresh_token", refresh);
+        url.searchParams.set("client_id", config.baiduAppKey.trim());
+        url.searchParams.set("client_secret", secretKey);
+        const resp = await fetch(url.toString());
+        const json: any = await resp.json();
+        if (!resp.ok || json.error || !json.access_token) {
+          throw new Error(json.error_description || json.error || `HTTP ${resp.status}`);
+        }
+        this.secrets.saveCloudSecret("baiduAccessToken", json.access_token);
+        if (json.refresh_token) this.secrets.saveCloudSecret("baiduRefreshToken", json.refresh_token);
+        const ttlSec = typeof json.expires_in === "number" ? json.expires_in : 2_592_000;
+        config.baiduTokenExpiresAt = new Date(Date.now() + ttlSec * 1000).toISOString();
+        this.storage.saveCloudSyncConfig(config);
+        this.baiduAuthExpiredReason = null;
+        return "百度网盘 Token 续期成功，已延长有效期。";
+      } catch (err: any) {
+        this.baiduAuthExpiredReason = `百度网盘自动续期失败，请重新授权：${err?.message || err}`;
+        if (force) throw new Error(this.baiduAuthExpiredReason);
+        return this.baiduAuthExpiredReason;
+      }
+    }
+
+    try {
+      const accountName = await this.fetchBaiduUserInfo(accessToken);
+      config.baiduAccountName = accountName;
+      this.storage.saveCloudSyncConfig(config);
+      this.baiduAuthExpiredReason = null;
+      return `Access Token 验证有效（账号：${accountName}）。`;
+    } catch {
+      this.baiduAuthExpiredReason = "百度网盘 Access Token 已失效，请重新获取或改用 OAuth 授权";
+      if (force) throw new Error(this.baiduAuthExpiredReason);
+      return this.baiduAuthExpiredReason;
+    }
   }
 
   saveConfig(config: CloudSyncConfig): CloudSyncConfig {
@@ -100,6 +174,9 @@ export class CloudSyncManager {
     const config = this.storage.loadCloudSyncConfig();
     config.baiduAppKey = appKey.trim();
     config.baiduAccountName = accountName;
+    const ttlSec = typeof json.expires_in === "number" ? json.expires_in : 2_592_000;
+    config.baiduTokenExpiresAt = new Date(Date.now() + ttlSec * 1000).toISOString();
+    this.baiduAuthExpiredReason = null;
     this.storage.saveCloudSyncConfig(config);
     return accountName;
   }
@@ -112,6 +189,8 @@ export class CloudSyncManager {
     this.secrets.deleteCloudSecret("baiduRefreshToken");
     const config = this.storage.loadCloudSyncConfig();
     config.baiduAccountName = accountName;
+    config.baiduTokenExpiresAt = new Date(Date.now() + 2_592_000 * 1000).toISOString();
+    this.baiduAuthExpiredReason = null;
     this.storage.saveCloudSyncConfig(config);
     return accountName;
   }
@@ -122,6 +201,8 @@ export class CloudSyncManager {
     this.secrets.deleteCloudSecret("baiduSecretKey");
     const config = this.storage.loadCloudSyncConfig();
     config.baiduAccountName = null;
+    config.baiduTokenExpiresAt = null;
+    this.baiduAuthExpiredReason = null;
     this.storage.saveCloudSyncConfig(config);
   }
 
@@ -562,9 +643,17 @@ export class CloudSyncManager {
       url.searchParams.set("client_secret", secretKey);
       const resp = await fetch(url.toString());
       const json: any = await resp.json();
-      if (!resp.ok || !json.access_token) throw err;
+      if (!resp.ok || !json.access_token) {
+        this.baiduAuthExpiredReason = `百度网盘自动续期失败，请重新授权：${json.error_description || json.error || `HTTP ${resp.status}`}`;
+        throw err;
+      }
       this.secrets.saveCloudSecret("baiduAccessToken", json.access_token);
       if (json.refresh_token) this.secrets.saveCloudSecret("baiduRefreshToken", json.refresh_token);
+      const ttlSec = typeof json.expires_in === "number" ? json.expires_in : 2_592_000;
+      const latestCfg = this.storage.loadCloudSyncConfig();
+      latestCfg.baiduTokenExpiresAt = new Date(Date.now() + ttlSec * 1000).toISOString();
+      this.storage.saveCloudSyncConfig(latestCfg);
+      this.baiduAuthExpiredReason = null;
       return await op(json.access_token);
     }
   }

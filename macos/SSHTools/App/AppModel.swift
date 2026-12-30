@@ -29,6 +29,10 @@ final class AppModel: ObservableObject {
     @Published var showCloudSyncSheet = false
     @Published var renamingGroup: SessionGroup?
     @Published var creatingGroupParentID: UUID?
+    @Published var renamingSession: SSHSession?
+    @Published var sessionNameDraft = ""
+    @Published var renamingTab: SSHSessionController?
+    @Published var tabNameDraft = ""
     @Published var alertMessage: String?
 
     private var cancellables = Set<AnyCancellable>()
@@ -106,6 +110,67 @@ final class AppModel: ObservableObject {
     func edit(_ session: SSHSession) {
         editorSession = session
         isCreatingSession = false
+    }
+
+    func beginRenameSession(_ session: SSHSession) {
+        renamingSession = session
+        sessionNameDraft = session.name
+    }
+
+    func commitRenameSession() {
+        guard var target = renamingSession else { return }
+        let trimmed = sessionNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        target.name = trimmed
+        let stored = library.upsert(target)
+        let matchingTabs = tabs.filter { !$0.isLocal && $0.session.id == stored.id }
+        for (idx, tab) in matchingTabs.enumerated() {
+            tab.session = stored
+            tab.tabTitle = matchingTabs.count > 1 ? "\(stored.name) #\(idx + 1)" : stored.name
+        }
+        renamingSession = nil
+    }
+
+    /// 复制一个主机连接（保留分组、认证与 X11 配置，并安全复制 Keychain 中已保存的密码/私钥口令）。
+    func duplicateSession(_ session: SSHSession) {
+        let existingNames = Set(library.sessions.map(\.name))
+        var copyName = "\(session.name) 副本"
+        var index = 2
+        while existingNames.contains(copyName) {
+            copyName = "\(session.name) 副本 \(index)"
+            index += 1
+        }
+
+        var copy = session
+        copy.id = UUID()
+        copy.name = copyName
+        copy.updatedAt = Date()
+        let stored = library.upsert(copy)
+
+        if session.rememberPassword,
+           let savedPassword = KeychainStore.load(sessionID: session.id, kind: .password),
+           !savedPassword.isEmpty {
+            try? KeychainStore.save(savedPassword, sessionID: stored.id, kind: .password)
+        }
+        if session.rememberPassphrase,
+           let savedPassphrase = KeychainStore.load(sessionID: session.id, kind: .passphrase),
+           !savedPassphrase.isEmpty {
+            try? KeychainStore.save(savedPassphrase, sessionID: stored.id, kind: .passphrase)
+        }
+        selectedHostID = stored.id
+    }
+
+    func beginRenameTab(_ tab: SSHSessionController) {
+        renamingTab = tab
+        tabNameDraft = tab.tabTitle
+    }
+
+    func commitRenameTab() {
+        guard let tab = renamingTab else { return }
+        let trimmed = tabNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        tab.tabTitle = trimmed
+        renamingTab = nil
     }
 
     func saveEditor(_ session: SSHSession, password: String?, passphrase: String?, connectImmediately: Bool = true) {
